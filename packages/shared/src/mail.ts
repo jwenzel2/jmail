@@ -167,7 +167,7 @@ export const messageActionSchema = z.object({
     'unflag',
     'move',
     'delete',
-    // Move to Junk / out of Junk — server-side IMAPSieve then runs sa-learn.
+    // Move to Junk / out of Junk and submit the messages to Rspamd learnspam / learnham.
     'markSpam',
     'notSpam',
   ]),

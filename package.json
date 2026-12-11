@@ -2,7 +2,7 @@
   "name": "jmail",
   "version": "0.0.0",
   "private": true,
-  "description": "Roundcube-style webmail client fronting an existing Dovecot/Postfix/SpamAssassin stack",
+  "description": "Roundcube-style webmail client fronting an existing Dovecot/Postfix/Rspamd stack",
   "type": "module",
   "engines": {
     "node": ">=22"

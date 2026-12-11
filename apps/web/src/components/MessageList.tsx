@@ -24,8 +24,10 @@ import {
   IconFilter,
   IconFolderSymlink,
   IconMail,
+  IconMailCheck,
   IconMailOpened,
   IconPaperclip,
+  IconShieldX,
   IconSortDescending,
   IconStar,
   IconStarFilled,
@@ -343,6 +345,7 @@ export function MessageList({
   pageAllSelected,
   pageSomeSelected,
   moveTargets,
+  isJunk,
   bulkBusy,
   onPageChange,
   onFilterChange,
@@ -357,6 +360,8 @@ export function MessageList({
   onBulkToggleRead,
   onBulkMove,
   onBulkDelete,
+  onBulkMarkSpam,
+  onBulkNotSpam,
 }: {
   messages: MessageSummary[];
   total: number;
@@ -371,6 +376,8 @@ export function MessageList({
   pageAllSelected: boolean;
   pageSomeSelected: boolean;
   moveTargets: MailFolder[];
+  /** Whether the listed folder is Junk (offers "Not spam" instead of "Spam"). */
+  isJunk: boolean;
   bulkBusy: boolean;
   onPageChange: (page: number) => void;
   onFilterChange: (filter: MessageListFilter) => void;
@@ -385,6 +392,8 @@ export function MessageList({
   onBulkToggleRead: () => void;
   onBulkMove: (targetFolder: string) => void;
   onBulkDelete: () => void;
+  onBulkMarkSpam: () => void;
+  onBulkNotSpam: () => void;
 }) {
   const selectedCount = selectedUids.size;
   // Toggle label: if every selected (visible) message is already read, the
@@ -508,6 +517,31 @@ export function MessageList({
                   ))}
                 </Menu.Dropdown>
               </Menu>
+              {isJunk ? (
+                <Tooltip label="Move to Inbox and train Rspamd as not spam" withArrow>
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    leftSection={<IconMailCheck size={14} />}
+                    loading={bulkBusy}
+                    onClick={onBulkNotSpam}
+                  >
+                    Not spam
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Tooltip label="Move to Junk and train Rspamd as spam" withArrow>
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    leftSection={<IconShieldX size={14} />}
+                    loading={bulkBusy}
+                    onClick={onBulkMarkSpam}
+                  >
+                    Spam
+                  </Button>
+                </Tooltip>
+              )}
               <Button
                 size="compact-xs"
                 variant="default"

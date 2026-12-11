@@ -1,8 +1,8 @@
 # Production deployment
 
 This guide installs jmail at `/opt/jmail` on a Linux host using systemd and Nginx. The API and
-compiled web application run on the web host. The optional jmail agent runs separately on the mail
-host when the SpamAssassin administration features are required.
+compiled web application run on the web host. Spam reports are sent straight from the API to the
+Rspamd controller's HTTP API, so nothing jmail-specific runs on the mail host.
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ host when the SpamAssassin administration features are required.
 - An OIDC provider and existing Dovecot/Postfix mail stack
 
 The host must be able to reach the selected database, the OIDC provider, Dovecot, Postfix, and, when enabled,
-the jmail agent. Configure the mail stack and OIDC provider using the examples under `packaging/`.
+the Rspamd controller. Configure the mail stack and OIDC provider using the examples under `packaging/`.
 
 ## AlmaLinux packages
 
@@ -214,9 +214,9 @@ SMTP_HOST=mail.example.com
 SMTP_PORT=587
 SMTP_SECURE=false
 
-# Optional SpamAssassin administration agent:
-# AGENT_URL=https://mail.example.com:4100
-# AGENT_TOKEN=replace-with-a-random-shared-token
+# Optional Rspamd controller for "Report spam" / "Not spam" training:
+# RSPAMD_CONTROLLER_URL=http://mail.example.com:11334
+# RSPAMD_PASSWORD=replace-with-the-controller-enable_password
 ```
 
 Generate secrets with:
@@ -371,36 +371,35 @@ Remove a local policy if it grants more access than intended:
 semodule -r jmail-local
 ```
 
-## Optional mail-host agent
+## Rspamd spam reporting
 
-Install the same built checkout at `/opt/jmail` on the mail host, then create the dedicated account
-and environment file:
+When a user clicks **Report spam**, jmail moves the message to their Junk folder and POSTs the raw
+message to the Rspamd controller's `/learnspam` endpoint. **Not spam** moves it back to the Inbox
+and POSTs it to `/learnham`. Each request carries the user's address in the `Deliver-To` header,
+so per-user Bayes works when the classifier has `per_user = true`. Messages Rspamd has already
+learned (HTTP 208) count as success. If learning fails, the move still happens and the user sees a
+warning.
 
-```bash
-useradd --system --home-dir /opt/jmail --shell /usr/sbin/nologin jmail-agent
-install -d -o root -g jmail-agent /etc/jmail
-install -m 0640 -o root -g jmail-agent /dev/null /etc/jmail/agent.env
+On the mail host, make the controller reachable from the API host and set a write password in
+`/etc/rspamd/local.d/worker-controller.inc`:
+
+```
+bind_socket = "0.0.0.0:11334";   # or a private address / reverse proxy
+enable_password = "$2$...";      # generate with: rspamadm pw
 ```
 
-Set at least `NODE_ENV=production`, `AGENT_SHARED_TOKEN`, and any required SpamAssassin command/path
-overrides in `/etc/jmail/agent.env`. The shared token must match `AGENT_TOKEN` on the API host. Grant
-the `jmail-agent` account write access only to the configured `SA_GLOBAL_CONFIG` file and
-`SA_USER_PREFS_DIR`; the agent updates those paths directly.
+Set `RSPAMD_CONTROLLER_URL` and `RSPAMD_PASSWORD` (the plain-text password) in
+`/etc/jmail/api.env`, then restart `jmail-api.service`. Firewall port 11334 so only the API host can
+reach it. As an alternative to the password, add the API host to the controller's `secure_ip`. The
+**Admin** page shows controller reachability and Bayes learn counts from `/stat`.
 
-Install the least-privilege sudo rules after adjusting their command paths for the mail host, then
-install the service:
+Learning happens only when messages are reported through jmail. Training from other IMAP clients
+that move mail into Junk needs Rspamd's own IMAPSieve integration (`rspamc learn_spam`) on
+Dovecot. If you add it, expect messages reported in jmail to be submitted twice. Rspamd ignores the
+second submission as already learned.
 
-```bash
-install -m 0440 /opt/jmail/packaging/agent/sudoers.d/jmail-agent /etc/sudoers.d/jmail-agent
-visudo -c
-install -m 0644 /opt/jmail/packaging/systemd/jmail-agent.service \
-  /etc/systemd/system/jmail-agent.service
-systemctl daemon-reload
-systemctl enable --now jmail-agent.service
-```
-
-Restrict the agent port to the API host with a firewall or reverse proxy. The agent serves HTTP
-itself; use a TLS reverse proxy when `AGENT_URL` uses HTTPS.
+If you are migrating from SpamAssassin, remove the old `jmail-agent` service, its sudoers file, and
+the SpamAssassin IMAPSieve rules from Dovecot.
 
 ## Mailbox troubleshooting
 
@@ -430,5 +429,4 @@ sudo -u jmail pnpm build
 systemctl restart jmail-api.service
 ```
 
-The restart applies any pending migrations through the unit's `ExecStartPre` command. Rebuild and
-restart `jmail-agent.service` separately on the mail host when its code changes.
+The restart applies any pending migrations through the unit's `ExecStartPre` command.

@@ -1,119 +1,97 @@
-import type { LintResult } from '@jmail/shared';
 import {
   Alert,
   Badge,
   Button,
+  Card,
   Code,
   Container,
   Group,
   Loader,
+  SimpleGrid,
   Stack,
   Text,
-  Textarea,
   Title,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { applySpamConfig, getAgentHealth, getSpamConfig, validateSpamConfig } from '../../api/admin';
+import { useQuery } from '@tanstack/react-query';
+import { getRspamdStatus } from '../../api/admin';
+
+function Stat({ label, value }: { label: string; value: number | null }) {
+  return (
+    <Card withBorder padding="sm">
+      <Text size="xs" c="dimmed" tt="uppercase">
+        {label}
+      </Text>
+      <Text size="xl" fw={700}>
+        {value === null ? '—' : value.toLocaleString()}
+      </Text>
+    </Card>
+  );
+}
 
 export function AdminSpamPage() {
-  const qc = useQueryClient();
-  const health = useQuery({ queryKey: ['agentHealth'], queryFn: getAgentHealth, retry: false });
-  const config = useQuery({ queryKey: ['spamConfig'], queryFn: getSpamConfig, retry: false });
-  const [content, setContent] = useState('');
-  const [lint, setLint] = useState<LintResult | null>(null);
-
-  useEffect(() => {
-    if (config.data) setContent(config.data.content);
-  }, [config.data]);
-
-  const validate = useMutation({
-    mutationFn: () => validateSpamConfig(content),
-    onSuccess: setLint,
+  const status = useQuery({
+    queryKey: ['rspamdStatus'],
+    queryFn: getRspamdStatus,
+    retry: false,
   });
-
-  const apply = useMutation({
-    mutationFn: () => applySpamConfig(content),
-    onSuccess: (result) => {
-      setLint(result);
-      if (result.ok) {
-        notifications.show({ color: 'green', message: 'Configuration applied and reloaded.' });
-        void qc.invalidateQueries({ queryKey: ['spamConfig'] });
-      } else {
-        notifications.show({ color: 'red', message: 'Lint failed — changes were not applied.' });
-      }
-    },
-    onError: () => notifications.show({ color: 'red', message: 'Failed to apply configuration.' }),
-  });
-
-  const agentDown = health.isError;
+  const data = status.data;
 
   return (
     <Container py="lg" size="lg">
       <Stack>
         <Group justify="space-between">
-          <Title order={3}>SpamAssassin configuration</Title>
-          {health.isLoading ? (
-            <Loader size="xs" />
-          ) : agentDown ? (
-            <Badge color="red">agent offline</Badge>
-          ) : (
-            <Badge color="green">
-              agent ok{health.data?.spamassassinVersion ? ` · ${health.data.spamassassinVersion}` : ''}
-            </Badge>
-          )}
+          <Title order={3}>Spam filter (Rspamd)</Title>
+          <Group gap="xs">
+            {status.isLoading ? (
+              <Loader size="xs" />
+            ) : !data?.configured ? (
+              <Badge color="yellow">not configured</Badge>
+            ) : data.reachable ? (
+              <Badge color="green">online{data.version ? ` · ${data.version}` : ''}</Badge>
+            ) : (
+              <Badge color="red">unreachable</Badge>
+            )}
+            <Button
+              size="compact-xs"
+              variant="default"
+              onClick={() => void status.refetch()}
+              loading={status.isFetching}
+            >
+              Refresh
+            </Button>
+          </Group>
         </Group>
-
-        {agentDown ? (
-          <Alert color="red" title="jmail-agent unreachable">
-            The companion agent on the mail host is not responding. Global rules can't be edited until
-            it's configured (AGENT_URL / AGENT_TOKEN).
-          </Alert>
-        ) : null}
 
         <Text size="sm" c="dimmed">
-          Edit the site-wide <Code>local.cf</Code>. "Validate" runs <Code>spamassassin --lint</Code>{' '}
-          without applying; "Apply" lints, then writes and reloads only if the lint passes.
+          When a user reports a message as spam it is moved to Junk and submitted to the Rspamd
+          controller&apos;s <Code>/learnspam</Code> endpoint. &quot;Not spam&quot; moves it back to
+          the Inbox and submits it to <Code>/learnham</Code>. Rules and thresholds are managed in
+          Rspamd itself.
         </Text>
 
-        {config.isLoading ? (
-          <Loader />
-        ) : (
-          <Textarea
-            autosize
-            minRows={16}
-            maxRows={30}
-            value={content}
-            onChange={(e) => setContent(e.currentTarget.value)}
-            styles={{ input: { fontFamily: 'monospace', fontSize: 13 } }}
-            disabled={agentDown}
-          />
-        )}
-
-        {lint ? (
-          <Alert color={lint.ok ? 'green' : 'red'} title={lint.ok ? 'Lint passed' : 'Lint failed'}>
-            {lint.output ? (
-              <Code block>{lint.output}</Code>
-            ) : (
-              <Text size="sm">No warnings.</Text>
-            )}
+        {status.isError ? (
+          <Alert color="red" title="Status unavailable">
+            Could not load Rspamd status from the jmail API.
+          </Alert>
+        ) : data && !data.configured ? (
+          <Alert color="yellow" title="Rspamd is not configured">
+            Set <Code>RSPAMD_CONTROLLER_URL</Code> (and <Code>RSPAMD_PASSWORD</Code>) in the API
+            environment. Until then, spam reports only move messages and do not train the filter.
+          </Alert>
+        ) : data && !data.reachable ? (
+          <Alert color="red" title="Rspamd controller unreachable">
+            {data.error ?? 'No response from the controller.'}
           </Alert>
         ) : null}
 
-        <Group justify="flex-end">
-          <Button
-            variant="default"
-            onClick={() => validate.mutate()}
-            loading={validate.isPending}
-            disabled={agentDown}
-          >
-            Validate
-          </Button>
-          <Button onClick={() => apply.mutate()} loading={apply.isPending} disabled={agentDown}>
-            Apply &amp; reload
-          </Button>
-        </Group>
+        {data?.reachable ? (
+          <SimpleGrid cols={{ base: 2, sm: 4 }}>
+            <Stat label="Scanned" value={data.scanned} />
+            <Stat label="Learned" value={data.learned} />
+            <Stat label="Bayes spam" value={data.learnedSpam} />
+            <Stat label="Bayes ham" value={data.learnedHam} />
+          </SimpleGrid>
+        ) : null}
       </Stack>
     </Container>
   );

@@ -35,7 +35,8 @@ services:
       OAUTH2_INTROSPECTION_URL: 'http://keycloak:8080/realms/jmail/protocol/openid-connect/userinfo'
       SSL_TYPE: self-signed
       PERMIT_DOCKER: connected-networks
-      # Trim the stack for fast dev startup (spam/av handled in Milestone 3).
+      # Trim the stack for fast dev startup. Set ENABLE_RSPAMD to '1' (and point
+      # RSPAMD_CONTROLLER_URL at its controller) to exercise spam reporting.
       ENABLE_CLAMAV: '0'
       ENABLE_RSPAMD: '0'
       ENABLE_AMAVIS: '0'

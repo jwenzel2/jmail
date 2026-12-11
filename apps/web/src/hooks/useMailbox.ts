@@ -214,11 +214,15 @@ export function useMailbox() {
   };
 
   // ── Bulk actions over the current selection ───────────────────────────────
-  const runBulk = (act: 'markSeen' | 'markUnseen' | 'delete' | 'move', targetFolder?: string) => {
+  const runBulk = (
+    act: 'markSeen' | 'markUnseen' | 'delete' | 'move' | 'markSpam' | 'notSpam',
+    targetFolder?: string,
+  ) => {
     const uids = Array.from(selected);
     if (uids.length === 0) return;
     action.mutate({ folder, uids, action: act, targetFolder });
-    if (selectedUid !== null && selected.has(selectedUid) && (act === 'delete' || act === 'move')) {
+    const removesRows = act !== 'markSeen' && act !== 'markUnseen';
+    if (selectedUid !== null && selected.has(selectedUid) && removesRows) {
       setSelectedUid(null);
     }
     clearSelection();
@@ -234,6 +238,8 @@ export function useMailbox() {
 
   const bulkMove = (targetFolder: string) => runBulk('move', targetFolder);
   const bulkDelete = () => runBulk('delete');
+  const bulkMarkSpam = () => runBulk('markSpam');
+  const bulkNotSpam = () => runBulk('notSpam');
 
   const currentFolderRole: FolderRole | undefined = (folders.data ?? []).find(
     (f) => f.path === folder,
@@ -310,6 +316,8 @@ export function useMailbox() {
     bulkToggleRead,
     bulkMove,
     bulkDelete,
+    bulkMarkSpam,
+    bulkNotSpam,
   };
 }
 

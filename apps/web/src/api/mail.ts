@@ -6,6 +6,7 @@ import type {
   MessageListResponse,
   MessageListSort,
   SendMessage,
+  SpamReportResult,
 } from '@jmail/shared';
 import { apiGet, apiSend } from './client';
 
@@ -46,7 +47,7 @@ export const getMessageUids = (folder: string, filter: MessageListFilter, q: str
   );
 
 export const applyAction = (action: MessageAction) =>
-  apiSend<{ ok: boolean }>('POST', '/api/mail/actions', action);
+  apiSend<{ ok: true } | SpamReportResult>('POST', '/api/mail/actions', action);
 
 export const sendMessage = (msg: SendMessage) =>
   apiSend<{ messageId?: string }>('POST', '/api/mail/send', msg);

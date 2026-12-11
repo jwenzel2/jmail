@@ -1,9 +1,12 @@
 # Dovecot configuration for jmail
 
-These example snippets configure the **existing** Dovecot you operate so that jmail can:
+These example snippets configure the **existing** Dovecot you operate so that jmail can
+authenticate users with the **same OAuth access token** issued by your OIDC provider (XOAUTH2).
 
-1. Authenticate users with the **same OAuth access token** issued by your OIDC provider (XOAUTH2).
-2. Learn spam/ham automatically when users move mail in/out of **Junk** (IMAPSieve → `sa-learn`).
+Spam training does not go through Dovecot: jmail's API submits reported messages directly to the
+Rspamd controller (`/learnspam`, `/learnham`). If you previously installed the SpamAssassin
+IMAPSieve rules (`90-imapsieve.conf`, `report-spam.sieve`, `report-ham.sieve`, `sa-learn-pipe.sh`),
+remove them so messages are not learned twice.
 
 ## Files
 
@@ -12,11 +15,6 @@ Authentication (XOAUTH2 / OAUTHBEARER):
 - `dovecot-oauth2.conf.ext` — **local JWT validation** against the realm's signing keys (recommended
   for Keycloak), with the remote-introspection alternative documented inline.
 
-Spam training (IMAPSieve → sa-learn):
-- `90-imapsieve.conf` — binds IMAPSieve rules to the Junk mailbox.
-- `sieve/report-spam.sieve` / `sieve/report-ham.sieve` — run on copy-into-Junk / move-out-of-Junk.
-- `sieve/sa-learn-pipe.sh` — pipe target that calls `sa-learn --spam/--ham -u <user>` (per-user Bayes).
-
 ## Notes
 
 - Local JWT validation needs the realm's public keys on disk. Dovecot's `fs:posix` key dict strips the
@@ -24,7 +22,6 @@ Spam training (IMAPSieve → sa-learn):
   Refresh when the provider rotates signing keys. (`scripts/dev-jwks-to-keys.mjs` shows the layout.)
 - Keycloak access tokens must carry `sub` — include the **`basic`** client scope (see
   `packaging/keycloak/`).
-- Compile the sieve scripts with `sievec` and make `sa-learn-pipe.sh` executable.
 - Postfix submission should delegate SASL to Dovecot so the same XOAUTH2 token authenticates sending.
 
 ## Production troubleshooting

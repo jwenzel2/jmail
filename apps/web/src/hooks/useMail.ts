@@ -4,7 +4,9 @@ import type {
   MessageListFilter,
   MessageListResponse,
   MessageListSort,
+  SpamReportResult,
 } from '@jmail/shared';
+import { notifications } from '@mantine/notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import * as mail from '../api/mail';
@@ -89,6 +91,28 @@ export function useMessage(folder: string | null, uid: number | null) {
   return query;
 }
 
+function notifySpamReport(action: MessageAction, result: SpamReportResult) {
+  const asSpam = action.action === 'markSpam';
+  const moved = asSpam ? 'Moved to Junk' : 'Moved to Inbox';
+  if (!result.rspamdConfigured) {
+    notifications.show({
+      color: 'yellow',
+      message: `${moved}. Rspamd is not configured, so the filter was not trained.`,
+    });
+  } else if (result.failed > 0) {
+    notifications.show({
+      color: 'red',
+      title: `${moved}, but Rspamd learning failed`,
+      message: `${result.failed} of ${result.failed + result.learned} message(s) could not be learned as ${asSpam ? 'spam' : 'ham'}.`,
+    });
+  } else {
+    notifications.show({
+      color: 'green',
+      message: `${moved} and reported to Rspamd as ${asSpam ? 'spam' : 'not spam'}.`,
+    });
+  }
+}
+
 export function useMessageAction() {
   const qc = useQueryClient();
   return useMutation({
@@ -98,7 +122,12 @@ export function useMessageAction() {
       // affected rows before awaiting that request so the mailbox responds as
       // soon as the user clicks. Keep snapshots so a failed operation can be
       // rolled back without losing the current view.
-      if (action.action === 'delete' || action.action === 'move') {
+      if (
+        action.action === 'delete' ||
+        action.action === 'move' ||
+        action.action === 'markSpam' ||
+        action.action === 'notSpam'
+      ) {
         await Promise.all([
           qc.cancelQueries({ queryKey: ['messages', action.folder] }),
           qc.cancelQueries({ queryKey: ['search', action.folder] }),
@@ -141,7 +170,13 @@ export function useMessageAction() {
       context?.messageViews.forEach(([queryKey, data]) => qc.setQueryData(queryKey, data));
       context?.searchViews.forEach(([queryKey, data]) => qc.setQueryData(queryKey, data));
     },
-    onSuccess: (_, action) => {
+    onSuccess: (result, action) => {
+      if ('rspamdConfigured' in result) {
+        notifySpamReport(action, result);
+        // The Junk / Inbox destination isn't named in the action; mark every
+        // cached listing stale so it refetches when next viewed.
+        void qc.invalidateQueries({ queryKey: ['messages'], refetchType: 'none' });
+      }
       // MOVE/DELETE updates the API's source-folder cache in place. Refetch only
       // active source views; inactive pages can remain cached until revisited.
       void qc.invalidateQueries({
