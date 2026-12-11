@@ -14,7 +14,6 @@ import { contactRoutes } from './routes/contacts.js';
 import { healthRoutes } from './routes/health.js';
 import { mailRoutes } from './routes/mail.js';
 import { mobileRoutes } from './routes/mobile.js';
-import { spamRoutes } from './routes/spam.js';
 import { OAuthReauthenticationRequiredError } from './services/tokens.js';
 
 export async function buildServer(): Promise<FastifyInstance> {
@@ -69,7 +68,6 @@ export async function buildServer(): Promise<FastifyInstance> {
   await app.register(contactRoutes);
   await app.register(mailRoutes);
   await app.register(mobileRoutes);
-  await app.register(spamRoutes);
   await app.register(adminRoutes);
 
   return app;

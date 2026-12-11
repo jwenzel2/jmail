@@ -124,13 +124,13 @@ export function MessageView({
               </Menu.Dropdown>
             </Menu>
             {!standalone && isJunk ? (
-              <Tooltip label="Not spam (move to Inbox)">
+              <Tooltip label="Not spam (move to Inbox and train Rspamd)">
                 <ActionIcon variant="subtle" color="green" onClick={() => onNotSpam(message)}>
                   <IconMailCheck size={18} />
                 </ActionIcon>
               </Tooltip>
             ) : !standalone ? (
-              <Tooltip label="Mark as spam (move to Junk)">
+              <Tooltip label="Report spam (move to Junk and train Rspamd)">
                 <ActionIcon variant="subtle" color="orange" onClick={() => onMarkSpam(message)}>
                   <IconShieldX size={18} />
                 </ActionIcon>

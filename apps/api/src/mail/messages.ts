@@ -7,12 +7,14 @@ import type {
   MessageListResponse,
   MessageListSort,
   MessageSummary,
+  SpamReportResult,
 } from '@jmail/shared';
 import type { Readable } from 'node:stream';
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { getFolderByRole } from './folders.js';
 import { withImap, withSearchImap } from './imapPool.js';
+import { isRspamdConfigured, learn, type LearnClass } from '../services/rspamd.js';
 import { sanitizeEmailHtml } from './sanitize.js';
 
 type AddressLike = { name?: string; address?: string };
@@ -651,12 +653,55 @@ export async function streamAttachment(
   });
 }
 
-/** Applies a bulk action to messages by UID. */
+/** How many raw messages are submitted to Rspamd concurrently. */
+const RSPAMD_LEARN_CONCURRENCY = 4;
+
+/** Fetches the raw RFC 5322 source of each UID in the currently locked mailbox. */
+async function fetchSources(client: ImapFlow, uids: number[]): Promise<Buffer[]> {
+  const sources: Buffer[] = [];
+  for await (const msg of client.fetch(uids, { source: true }, { uid: true })) {
+    if (msg.source) sources.push(msg.source);
+  }
+  return sources;
+}
+
+/** Submits messages to Rspamd, counting accepted vs failed learns. */
+async function learnSources(
+  kind: LearnClass,
+  sources: Buffer[],
+  email: string,
+): Promise<{ learned: number; failed: number }> {
+  let learned = 0;
+  let failed = 0;
+  let next = 0;
+  const worker = async () => {
+    while (next < sources.length) {
+      const source = sources[next++] as Buffer;
+      try {
+        await learn(kind, source, email);
+        learned++;
+      } catch (err) {
+        failed++;
+        console.warn(`rspamd learn${kind} failed for ${email}: ${(err as Error).message}`);
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(RSPAMD_LEARN_CONCURRENCY, sources.length) }, worker),
+  );
+  return { learned, failed };
+}
+
+/**
+ * Applies a bulk action to messages by UID. For markSpam / notSpam the raw
+ * messages are also submitted to Rspamd's /learnspam or /learnham, and the
+ * learn counts are returned; other actions return null.
+ */
 export async function applyAction(
   sid: string,
   email: string,
   action: MessageAction,
-): Promise<void> {
+): Promise<SpamReportResult | null> {
   // Resolve any role-based target folder BEFORE opening the action connection.
   // getFolderByRole runs its own withImap; calling it inside the block below
   // would re-enter the per-session pool while we already hold the connection,
@@ -673,10 +718,18 @@ export async function applyAction(
     inbox = (await getFolderByRole(sid, email, 'inbox')) ?? 'INBOX';
   }
 
+  const learnKind: LearnClass | null =
+    action.action === 'markSpam' ? 'spam' : action.action === 'notSpam' ? 'ham' : null;
+  const learnEnabled = learnKind !== null && isRspamdConfigured();
+  let sources: Buffer[] = [];
+
   await withImap(sid, email, async (client) => {
     const lock = await client.getMailboxLock(action.folder);
     try {
       const uids = action.uids;
+      // Read the raw messages before moving them: afterwards they have new,
+      // server-assigned UIDs in the destination folder.
+      if (learnEnabled) sources = await fetchSources(client, uids);
       switch (action.action) {
         case 'markSeen':
           await client.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
@@ -702,7 +755,7 @@ export async function applyAction(
           }
           break;
         }
-        // Moving in/out of Junk triggers server-side IMAPSieve -> sa-learn.
+        // Moving in/out of Junk; Rspamd learning happens below.
         case 'markSpam': {
           if (junk && junk !== action.folder) await client.messageMove(uids, junk, { uid: true });
           break;
@@ -730,6 +783,12 @@ export async function applyAction(
   } else {
     invalidateFolderCache(sid, email);
   }
+
+  if (learnKind === null) return null;
+  const counts = learnEnabled
+    ? await learnSources(learnKind, sources, email)
+    : { learned: 0, failed: 0 };
+  return { ok: true, ...counts, rspamdConfigured: learnEnabled };
 }
 
 /** Searches messages by subject, sender, and recipient. */

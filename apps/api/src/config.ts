@@ -58,9 +58,12 @@ const envSchema = z.object({
   SMTP_SECURE: bool(false),
   SMTP_TLS_REJECT_UNAUTHORIZED: bool(true),
 
-  // jmail-agent (Milestone 3).
-  AGENT_URL: z.string().url().optional(),
-  AGENT_TOKEN: z.string().optional(),
+  // Rspamd controller (worker-controller, e.g. http://127.0.0.1:11334). When
+  // unset, "Report spam" / "Not spam" only move messages and nothing is learned.
+  RSPAMD_CONTROLLER_URL: z.string().url().optional(),
+  // Controller `enable_password` (required for /learnspam and /learnham unless
+  // the API host is listed in the controller's secure_ip).
+  RSPAMD_PASSWORD: z.string().optional(),
 
   // Firebase Cloud Messaging (mobile push). When unset, push is disabled.
   FCM_PROJECT_ID: z.string().optional(),

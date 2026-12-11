@@ -160,8 +160,8 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/mail/actions', async (req) => {
     const { sid, email } = authed(req);
     const action = messageActionSchema.parse(req.body);
-    await applyAction(sid, email, action);
-    return { ok: true };
+    // markSpam / notSpam return Rspamd learn counts; other actions return null.
+    return (await applyAction(sid, email, action)) ?? { ok: true };
   });
 
   app.post('/api/mail/send', { bodyLimit: SEND_BODY_LIMIT_BYTES }, async (req, reply) => {

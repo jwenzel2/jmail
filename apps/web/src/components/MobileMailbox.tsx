@@ -125,6 +125,7 @@ export function MobileMailbox() {
               pageAllSelected={mb.pageAllSelected}
               pageSomeSelected={mb.pageSomeSelected}
               moveTargets={mb.moveTargets}
+              isJunk={mb.currentFolderRole === 'junk'}
               bulkBusy={mb.action.isPending}
               onPageChange={mb.setPage}
               onFilterChange={mb.selectFilter}
@@ -139,6 +140,8 @@ export function MobileMailbox() {
               onBulkToggleRead={mb.bulkToggleRead}
               onBulkMove={mb.bulkMove}
               onBulkDelete={mb.bulkDelete}
+              onBulkMarkSpam={mb.bulkMarkSpam}
+              onBulkNotSpam={mb.bulkNotSpam}
             />
           </Box>
         </>

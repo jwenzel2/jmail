@@ -97,8 +97,12 @@ def setup(path, production):
     smtp_port = port("SMTP port (465 for implicit TLS)", 587)
     settings["SMTP_PORT"] = str(smtp_port)
     settings["SMTP_SECURE"] = str(smtp_port == 465).lower()
-    if not production:
-        settings["AGENT_SHARED_TOKEN"] = secrets.token_hex(32)
+    if ask("Configure Rspamd spam reporting? (y/n)", "n").lower().startswith("y"):
+        settings["RSPAMD_CONTROLLER_URL"] = http_url("Rspamd controller URL",
+                                                     "http://127.0.0.1:11334")
+        rspamd_password = ask("Rspamd controller password (empty if secure_ip)", "", secret=True)
+        if rspamd_password:
+            settings["RSPAMD_PASSWORD"] = rspamd_password
     content = "".join(f"{key}={env_value(value)}\n" for key, value in settings.items())
     # Publish the complete 0600 file atomically and preserve any competing setup.
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8") as tmp:

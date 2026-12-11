@@ -1,18 +1,11 @@
-import {
-  agentApplyConfigSchema,
-  brandingUpdateSchema,
-  type AuditList,
-} from '@jmail/shared';
+import { brandingUpdateSchema, type AuditList, type RspamdStatus } from '@jmail/shared';
 import type { FastifyInstance } from 'fastify';
-import { z } from 'zod';
 import { requireAdmin } from '../plugins/guards.js';
 import { listAudit, recordAudit } from '../repositories/audit.js';
 import { updateBranding } from '../repositories/branding.js';
-import { agent } from '../services/agentClient.js';
+import { getStatus } from '../services/rspamd.js';
 
-const emailParams = z.object({ email: z.string().email() });
-
-/** Admin-only management endpoints (branding, SpamAssassin global config, audit). */
+/** Admin-only management endpoints (branding, Rspamd status, audit). */
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAdmin);
 
@@ -28,35 +21,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     return branding;
   });
 
-  // ── jmail-agent health ──
-  app.get('/api/admin/agent/health', async () => agent.health());
-
-  // ── Global SpamAssassin config ──
-  app.get('/api/admin/spam/config', async () => agent.getGlobalConfig());
-
-  app.post('/api/admin/spam/config/validate', async (req) => {
-    const { content } = agentApplyConfigSchema.parse(req.body);
-    return agent.validateConfig(content);
-  });
-
-  app.put('/api/admin/spam/config', async (req) => {
-    const { content } = agentApplyConfigSchema.parse(req.body);
-    const result = await agent.applyConfig(content);
-    await recordAudit({
-      userId: req.currentUser!.id,
-      action: 'spam.config.apply',
-      result: result.ok ? 'ok' : 'lint_failed',
-      detail: { ok: result.ok },
-    });
-    return result;
-  });
-
-  // ── Per-user spam overview ──
-  app.get('/api/admin/spam/user/:email', async (req) => {
-    const { email } = emailParams.parse(req.params);
-    const [bayes, lists] = await Promise.all([agent.bayesStats(email), agent.getUserLists(email)]);
-    return { bayes, entries: lists.entries };
-  });
+  // ── Rspamd controller status ──
+  app.get('/api/admin/spam/status', async (): Promise<RspamdStatus> => getStatus());
 
   // ── Audit log ──
   app.get('/api/admin/audit', async (): Promise<AuditList> => {

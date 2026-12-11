@@ -18,9 +18,6 @@ const ContactsPage = lazy(() =>
 );
 const CalendarPage = lazy(() => import('./pages/CalendarPage').then(named('CalendarPage')));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(named('SettingsPage')));
-const SpamSettingsPage = lazy(() =>
-  import('./pages/SpamSettingsPage').then(named('SpamSettingsPage')),
-);
 const MessageWindowPage = lazy(() =>
   import('./pages/MessageWindowPage').then(named('MessageWindowPage')),
 );
@@ -69,7 +66,6 @@ export function App() {
                 <Route path="/contacts" element={<ContactsPage />} />
                 <Route path="/calendar" element={<CalendarPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/settings/spam" element={<SpamSettingsPage />} />
                 {user.isAdmin ? (
                   <>
                     <Route path="/admin/spam" element={<AdminSpamPage />} />

@@ -1,7 +1,7 @@
 # jmail
 
 A modern, Roundcube-style **webmail client** that sits in front of an existing, self-operated mail
-stack (**Dovecot** IMAP, **Postfix** submission, **SpamAssassin**). jmail does **not** run the mail
+stack (**Dovecot** IMAP, **Postfix** submission, **Rspamd**). jmail does **not** run the mail
 servers — it connects to the ones you already operate.
 
 ## Highlights
@@ -9,8 +9,8 @@ servers — it connects to the ones you already operate.
 - 📬 Roundcube-like 3-pane webmail (IMAP read + SMTP send) over standard protocols.
 - 🔐 Single sign-on via an external **OIDC provider** (Keycloak recommended) supporting **passkeys +
   OAuth**. The _same_ OAuth token authenticates to Dovecot via **XOAUTH2** — no separate mail password.
-- 🛡️ **SpamAssassin** integration: mark mail spam / not-spam in the UI and SpamAssassin's per-user
-  Bayes learns from it (via Dovecot IMAPSieve); admins tune global rules.
+- 🛡️ **Rspamd** integration: "Report spam" / "Not spam" moves mail to Junk / Inbox and submits it
+  to the Rspamd controller's `/learnspam` / `/learnham` API so the Bayes classifier learns from it.
 - 🎨 Admin-configurable **branding** — app name (default `jmail`), logo, and theme.
 
 ## Architecture
@@ -22,9 +22,9 @@ Browser (React SPA)
 jmail-api (Node/Fastify, BFF) ──► OIDC provider (passkeys + OAuth)
    │            │
    ▼            ▼  (XOAUTH2 access token)
-Dovecot IMAP   Postfix submission        on the mail host:
-   ▲                                      jmail-agent (SpamAssassin config, IMAPSieve, sa-learn)
-   └── jmail-api ──mTLS/bearer──► jmail-agent
+Dovecot IMAP   Postfix submission
+   │
+   └── jmail-api ──HTTP (Password)──► Rspamd controller (/learnspam, /learnham, /stat)
    │
    ▼
 PostgreSQL or MariaDB (jmail app data only — no mailbox content)
@@ -40,7 +40,6 @@ For a production installation under `/opt/jmail`, see
 | ----------------- | ----------------------------------------------------- |
 | `apps/web`        | React + Vite SPA (Mantine UI)                         |
 | `apps/api`        | Node + Fastify backend / BFF                          |
-| `apps/agent`      | `jmail-agent` daemon — runs **on the mail host**      |
 | `packages/shared` | Shared TypeScript types + zod schemas                 |
 | `packaging/`      | Example systemd units, Dovecot config, Keycloak realm |
 | `migrations/`     | PostgreSQL migrations and their MariaDB counterparts  |
@@ -53,7 +52,7 @@ Requires Node ≥ 22, pnpm 9, and a database provisioned for JMail on PostgreSQL
 pnpm install
 python3 scripts/setup.py      # choose a database and configure OIDC and mail
 pnpm migrate                  # create the schema
-pnpm dev                      # runs web + api (+ agent) in watch mode
+pnpm dev                      # runs web + api in watch mode
 ```
 
 For manual configuration, copy `.env.example` to `.env`. The API and migrations select the engine from `DATABASE_URL`. Existing PostgreSQL installations keep their current URL and migration history. Choosing another database points JMail at that database and requires a separate data transfer if you want to keep existing records.
@@ -74,9 +73,10 @@ The SPA is served by Vite (default http://localhost:5173) and proxies API calls 
 ### Prerequisites you provide
 
 - An **OIDC provider** with passkey support, configured per `packaging/keycloak/`.
-- **Dovecot** configured for `xoauth2`/`oauthbearer` + IMAPSieve (see `packaging/dovecot/`).
+- **Dovecot** configured for `xoauth2`/`oauthbearer` (see `packaging/dovecot/`).
 - **Postfix submission** delegating SASL to Dovecot (XOAUTH2).
-- The **`jmail-agent`** installed on the mail host with a low-privilege service account.
+- Optionally, an **Rspamd** controller reachable from the API host (`RSPAMD_CONTROLLER_URL`,
+  `RSPAMD_PASSWORD`) for spam reporting.
 
 ## Scripts
 
