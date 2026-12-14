@@ -2,7 +2,7 @@ import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 
 // Load .env from the repo root (two levels up from apps/api when running via tsx/node).
-loadDotenv({ path: new URL('../../../.env', import.meta.url).pathname });
+loadDotenv({ path: new URL('../../../.env', import.meta.url).pathname, quiet: true });
 
 const bool = (def: boolean) =>
   z

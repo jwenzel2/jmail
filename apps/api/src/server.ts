@@ -29,6 +29,8 @@ export async function buildServer(): Promise<FastifyInstance> {
   await app.register(cors, {
     origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
     credentials: true,
+    // @fastify/cors 11 defaults to the CORS-safelisted methods only; the API also uses these.
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
   });
   await app.register(cookie, { secret: config.SESSION_SECRET });
   await app.register(sensible);

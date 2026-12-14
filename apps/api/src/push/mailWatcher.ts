@@ -95,7 +95,7 @@ async function startUserWatch(userId: string): Promise<void> {
     // Baseline: only notify for messages that arrive after the watch starts.
     try {
       const status = await client.status('INBOX', { uidNext: true });
-      lastUid = Math.max(0, (status.uidNext ?? 1) - 1);
+      if (status) lastUid = Math.max(0, (status.uidNext ?? 1) - 1);
     } catch {
       /* leave at 0 */
     }

@@ -17,7 +17,7 @@ import { withImap, withSearchImap } from './imapPool.js';
 import { isRspamdConfigured, learn, type LearnClass } from '../services/rspamd.js';
 import { sanitizeEmailHtml } from './sanitize.js';
 
-type AddressLike = { name?: string; address?: string };
+type AddressLike = { name?: string | undefined; address?: string | undefined };
 
 function mapAddrs(addrs: AddressLike[] | undefined): MailAddress[] {
   return (addrs || []).map((a) => ({ name: a.name ?? null, address: a.address ?? '' }));
@@ -638,7 +638,8 @@ export async function streamAttachment(
     const lock = await client.getMailboxLock(folder);
     try {
       const dl = await client.download(`${uid}`, partId, { uid: true });
-      if (!dl) return false;
+      // imapflow resolves with an empty object (no content) when the part is missing.
+      if (!dl.content) return false;
       await sink(
         {
           filename: dl.meta.filename ?? null,
