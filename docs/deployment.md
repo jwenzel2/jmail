@@ -6,8 +6,8 @@ Rspamd controller's HTTP API, so nothing jmail-specific runs on the mail host.
 
 ## Prerequisites
 
-- Node.js 22 or newer
-- pnpm 9.15.9, normally enabled through Corepack
+- Node.js 24 or newer
+- pnpm 12.29.0, normally enabled through Corepack
 - PostgreSQL or MariaDB 10.11 or later
 - Python 3 for the interactive setup wizard
 - Nginx or another static file server and reverse proxy
@@ -24,12 +24,12 @@ On AlmaLinux 9, install the base packages:
 dnf install -y curl git nginx openssl sudo policycoreutils-python-utils firewalld
 ```
 
-Install Node.js 22 from the NodeSource 22 repository. Disable the AlmaLinux Node.js module first so
+Install Node.js 24 from the NodeSource 24 repository. Disable the AlmaLinux Node.js module first so
 it does not override the NodeSource package:
 
 ```bash
 dnf module disable -y nodejs
-curl -fsSL https://rpm.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+curl -fsSL https://rpm.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh
 bash /tmp/nodesource_setup.sh
 dnf clean all
 dnf install -y nodejs
@@ -39,8 +39,8 @@ npm --version
 corepack --version
 ```
 
-The Node version must begin with `v22.` or be newer. If `dnf` still offers Node 20, inspect the
-enabled NodeSource repository and confirm its URL contains `node_22.x`:
+The Node version must begin with `v24.` or be newer. If `dnf` still offers Node 20, inspect the
+enabled NodeSource repository and confirm its URL contains `node_24.x`:
 
 ```bash
 dnf repolist
@@ -48,11 +48,11 @@ dnf repoquery --latest-limit=1 --repo=nodesource-nodejs nodejs
 grep -R 'node_[0-9][0-9].x' /etc/yum.repos.d/nodesource*.repo
 ```
 
-Node.js 22 normally includes Corepack. Enable it and install the project's pinned pnpm version:
+Node.js 24 normally includes Corepack. Enable it and install the project's pinned pnpm version:
 
 ```bash
 corepack enable
-corepack install --global pnpm@9.15.9
+corepack install --global pnpm@12.29.0
 pnpm --version
 ```
 
@@ -61,13 +61,13 @@ If the Node.js package does not include the `corepack` command, install Corepack
 ```bash
 npm install --global corepack@latest
 corepack enable
-corepack install --global pnpm@9.15.9
+corepack install --global pnpm@12.29.0
 ```
 
 Installing pnpm directly is also supported if Corepack is unavailable:
 
 ```bash
-npm install --global pnpm@9.15.9
+npm install --global pnpm@12.29.0
 ```
 
 Enable the web host services:
@@ -89,7 +89,7 @@ install -d -o jmail -g jmail /opt/jmail /etc/jmail
 chown -R jmail:jmail /opt/jmail
 cd /opt/jmail
 corepack enable
-corepack install --global pnpm@9.15.9
+corepack install --global pnpm@12.29.0
 sudo -u jmail pnpm install --frozen-lockfile
 sudo -u jmail pnpm build
 ```

@@ -46,7 +46,7 @@ For a production installation under `/opt/jmail`, see
 
 ## Quick start (development)
 
-Requires Node ≥ 22, pnpm 9, and a database provisioned for JMail on PostgreSQL or MariaDB 10.11+. The terminal setup wizard uses Python 3.
+Requires Node ≥ 24, pnpm 12, and a database provisioned for JMail on PostgreSQL or MariaDB 10.11+. The terminal setup wizard uses Python 3.
 
 ```bash
 pnpm install
