@@ -13,16 +13,20 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // Split rarely-changing vendor code into its own long-lived chunks so an
         // app-only redeploy doesn't invalidate the (large) framework cache for
         // returning users. Icons get their own chunk since they almost never change.
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined;
-          if (id.includes('@tabler')) return 'icons';
-          if (id.includes('@mantine')) return 'mantine';
-          return 'vendor';
+        // Dependencies are not pulled along recursively, so React stays in `vendor`
+        // instead of following Mantine into its chunk.
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'icons', test: /node_modules[\\/]@tabler[\\/]/, priority: 3 },
+            { name: 'mantine', test: /node_modules[\\/]@mantine[\\/]/, priority: 2 },
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },
+          ],
         },
       },
     },
