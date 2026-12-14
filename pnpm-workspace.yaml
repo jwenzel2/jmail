@@ -5,6 +5,9 @@ packages:
 allowBuilds:
   esbuild: true
 
+# Security floors: lift any transitive copy below the patched release
+# (fast-uri GHSA-v39h-62p7-jpjc, linkify-it GHSA-v245-v573-v5vm) without
+# blocking newer versions.
 overrides:
-  fast-uri: '3.1.4'
-  linkify-it: '5.0.2'
+  'fast-uri@<3.1.4': '^3.1.4'
+  'linkify-it@<5.0.2': '^5.0.2'
