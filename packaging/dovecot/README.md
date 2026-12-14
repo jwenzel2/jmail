@@ -15,6 +15,22 @@ Authentication (XOAUTH2 / OAUTHBEARER):
 - `dovecot-oauth2.conf.ext` — **local JWT validation** against the realm's signing keys (recommended
   for Keycloak), with the remote-introspection alternative documented inline.
 
+## Dovecot version
+
+These snippets use **Dovecot 2.3** configuration syntax. Check the version on your mail server first:
+
+```bash
+dovecot --version
+```
+
+AlmaLinux and RHEL 9 ship Dovecot 2.3, and the files here apply as written. Dovecot 2.4 (shipped,
+for example, by Debian 13 and docker-mailserver 16 and later) reworked its configuration format,
+including how the `oauth2` passdb and its settings are declared, so these files will not load
+unchanged on 2.4. On a 2.4 server, translate the same settings using the upstream Dovecot 2.4
+documentation for the OAuth2 passdb and the 2.3 → 2.4 upgrade guide: jmail only needs XOAUTH2 /
+OAUTHBEARER enabled, tokens validated for the realm's issuer, and the token's `email` claim used as
+the username.
+
 ## Notes
 
 - Local JWT validation needs the realm's public keys on disk. Dovecot's `fs:posix` key dict strips the

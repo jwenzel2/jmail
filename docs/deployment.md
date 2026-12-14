@@ -430,3 +430,38 @@ systemctl restart jmail-api.service
 ```
 
 The restart applies any pending migrations through the unit's `ExecStartPre` command.
+
+### Upgrading a host installed on Node.js 22 and pnpm 9
+
+Current releases require Node.js 24 and pnpm 12. The lockfile is written by pnpm 12, so
+`pnpm install --frozen-lockfile` fails under pnpm 9. Before running the update commands above,
+move the host to the new toolchain:
+
+```bash
+dnf remove -y nodejs
+curl -fsSL https://rpm.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh
+bash /tmp/nodesource_setup.sh
+dnf clean all
+dnf install -y nodejs
+node --version   # must print v24.x or newer
+
+corepack enable
+corepack install --global pnpm@12.29.0
+pnpm --version   # must print 12.29.0
+```
+
+Because pnpm's on-disk layout changed between major versions, remove the old dependency tree once
+before installing:
+
+```bash
+cd /opt/jmail
+find . -name node_modules -type d -prune -exec rm -rf {} +
+```
+
+Then run the update commands above. Notes on this upgrade:
+
+- pnpm 10 and later only run dependency install scripts that are allowed in `pnpm-workspace.yaml`
+  (`allowBuilds`). The repository already allows `esbuild`; no action is needed unless
+  `pnpm install` reports other ignored builds.
+- No environment changes are required. If you set `CORS_ORIGINS`, the API still allows `GET`,
+  `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` from those origins.
