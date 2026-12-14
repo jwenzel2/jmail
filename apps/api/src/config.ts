@@ -7,8 +7,8 @@ loadDotenv({ path: new URL('../../../.env', import.meta.url).pathname, quiet: tr
 const bool = (def: boolean) =>
   z
     .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .default(def ? 'true' : 'false');
+    .default(def ? 'true' : 'false')
+    .transform((v) => v === 'true');
 
 const csv = z
   .string()

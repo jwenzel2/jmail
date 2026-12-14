@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchSchema } from './zod.js';
 
 /** Admin-configurable branding. Served publicly so the login page can be branded. */
 export const brandingSchema = z.object({
@@ -21,5 +22,5 @@ export const DEFAULT_BRANDING: Branding = {
 };
 
 /** Payload accepted by the admin branding update endpoint. */
-export const brandingUpdateSchema = brandingSchema.partial();
+export const brandingUpdateSchema = patchSchema(brandingSchema);
 export type BrandingUpdate = z.infer<typeof brandingUpdateSchema>;

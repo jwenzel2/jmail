@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchSchema } from './zod.js';
 
 export const mailProtocolSchema = z.enum(['imap', 'pop3']);
 export type MailProtocol = z.infer<typeof mailProtocolSchema>;
@@ -57,11 +58,12 @@ export const mailAccountInputSchema = z.object({
   smtpPort: z.number().int().positive(),
   username: z.string().trim().min(1),
   secret: z.string().min(1).max(20000).optional(),
-  settings: mailAccountSettingsSchema.default({}),
+  // prefault: run {} through the schema so the per-field defaults fill it in.
+  settings: mailAccountSettingsSchema.prefault({}),
 });
 export type MailAccountInput = z.infer<typeof mailAccountInputSchema>;
 
-export const mailAccountUpdateSchema = mailAccountInputSchema.partial().extend({
+export const mailAccountUpdateSchema = patchSchema(mailAccountInputSchema).extend({
   enabled: z.boolean().optional(),
 });
 export type MailAccountUpdate = z.infer<typeof mailAccountUpdateSchema>;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchSchema } from './zod.js';
 
 export const contactSchema = z.object({
   id: z.string().uuid(),
@@ -21,7 +22,7 @@ export const contactInputSchema = z.object({
 });
 export type ContactInput = z.infer<typeof contactInputSchema>;
 
-export const contactUpdateSchema = contactInputSchema.partial();
+export const contactUpdateSchema = patchSchema(contactInputSchema);
 export type ContactUpdate = z.infer<typeof contactUpdateSchema>;
 
 export const contactListSchema = z.object({
