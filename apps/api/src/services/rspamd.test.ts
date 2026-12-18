@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { getCounters, getHistory, getStatus, getThroughput, learn, RspamdError } from './rspamd.js';
+import {
+  getCounters,
+  getHistory,
+  getRejected,
+  getStatus,
+  getThroughput,
+  learn,
+  RspamdError,
+} from './rspamd.js';
 
 // Captured from a real Rspamd 4.3 controller (example data only).
 const fixture = (name: string): unknown =>
@@ -212,5 +220,40 @@ describe('rspamd controller statistics (real responses)', () => {
     const row = (i: number) => ({ unix_time: 1797564500 + i, action: 'no action', score: 0 });
     fetchMock.mockResolvedValue(Response.json(Array.from({ length: 30 }, (_, i) => row(i))));
     expect((await getHistory(5)).rows).toHaveLength(5);
+  });
+
+  describe('getRejected', () => {
+    // 120 rows, every third one rejected → 40 rejects.
+    const rows = Array.from({ length: 120 }, (_, i) => ({
+      unix_time: 1797564500 + i,
+      action: i % 3 === 0 ? 'reject' : 'no action',
+      score: i,
+    }));
+
+    it('returns only rejects, newest first, a page at a time', async () => {
+      fetchMock.mockResolvedValue(Response.json(rows));
+      const first = await getRejected(1, 15);
+      expect(first).toMatchObject({ total: 40, page: 1, pageSize: 15, pageCount: 3 });
+      expect(first.rows).toHaveLength(15);
+      expect(first.rows.every((r) => r.action === 'reject')).toBe(true);
+      expect(first.rows[0]!.score).toBe(117);
+
+      fetchMock.mockResolvedValue(Response.json(rows));
+      const last = await getRejected(3, 15);
+      expect(last.rows).toHaveLength(10);
+      expect(last.rows.at(-1)!.score).toBe(0);
+    });
+
+    it('clamps a page past the end to the last page', async () => {
+      fetchMock.mockResolvedValue(Response.json(rows));
+      const res = await getRejected(99, 15);
+      expect(res.page).toBe(3);
+      expect(res.rows).toHaveLength(10);
+    });
+
+    it('reports one empty page when nothing was rejected', async () => {
+      fetchMock.mockResolvedValue(Response.json([{ unix_time: 1, action: 'no action' }]));
+      expect(await getRejected(1, 50)).toMatchObject({ total: 0, page: 1, pageCount: 1, rows: [] });
+    });
   });
 });

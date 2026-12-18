@@ -394,8 +394,10 @@ reach it. As an alternative to the password, add the API host to the controller'
 
 The **Admin** page shows the controller's statistics since Rspamd last started: scanned messages,
 spam rate, per-action counts, message rate over the last day/week/month/year (`/graph`), the
-symbols that fire most (`/counters`), Bayes statfiles, and the most recently scanned messages
-(`/history`). These are read-only endpoints, so if you only want the statistics, the controller's
+symbols that fire most (`/counters`), Bayes statfiles, the most recently scanned messages
+(`/history`), and a paged list of rejected messages, 50 per page. Rejects come from the same
+history, so the list only reaches back as far as the controller keeps it (200 rows by default;
+raise `nrows` in the `history_redis` module to keep more). These are read-only endpoints, so if you only want the statistics, the controller's
 read-only `password` is enough; learning from **Report spam** needs the `enable_password`. Recent
 history includes message IDs and client IPs of all scanned mail, so the page is limited to admins.
 

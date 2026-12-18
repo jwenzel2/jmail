@@ -5,6 +5,7 @@ import type {
   RspamdCounters,
   RspamdGraphType,
   RspamdHistory,
+  RspamdRejectedPage,
   RspamdStatus,
   RspamdThroughput,
 } from '@jmail/shared';
@@ -22,5 +23,8 @@ export const getRspamdCounters = () => apiGet<RspamdCounters>('/api/admin/spam/c
 
 export const getRspamdHistory = (limit = 50) =>
   apiGet<RspamdHistory>(`/api/admin/spam/history?limit=${limit}`);
+
+export const getRspamdRejected = (page: number, pageSize = 50) =>
+  apiGet<RspamdRejectedPage>(`/api/admin/spam/rejected?page=${page}&pageSize=${pageSize}`);
 
 export const getAudit = () => apiGet<AuditList>('/api/admin/audit');

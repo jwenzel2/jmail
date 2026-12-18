@@ -116,6 +116,20 @@ export const rspamdHistorySchema = z.object({
 });
 export type RspamdHistory = z.infer<typeof rspamdHistorySchema>;
 
+/** One page of rejected messages from the controller's history, newest first. */
+export const rspamdRejectedPageSchema = z.object({
+  ...controllerResult,
+  rows: z.array(rspamdHistoryRowSchema),
+  /** Rejected messages in the controller's history (all pages). */
+  total: count,
+  /** 1-based page actually returned (clamped to `pageCount`). */
+  page: z.number().int().positive(),
+  pageSize: z.number().int().positive(),
+  /** At least 1, even when there are no rows. */
+  pageCount: z.number().int().positive(),
+});
+export type RspamdRejectedPage = z.infer<typeof rspamdRejectedPageSchema>;
+
 /** Result of a spam/ham report: the move always happens; learning is best-effort. */
 export const spamReportResultSchema = z.object({
   ok: z.literal(true),

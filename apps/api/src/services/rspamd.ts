@@ -5,6 +5,7 @@ import {
   type RspamdGraphType,
   type RspamdHistory,
   type RspamdHistoryRow,
+  type RspamdRejectedPage,
   type RspamdStatus,
   type RspamdThroughput,
 } from '@jmail/shared';
@@ -330,10 +331,12 @@ function historyRow(row: Record<string, unknown>): RspamdHistoryRow | null {
   };
 }
 
-/** Recently scanned messages, newest first, from `/history`. */
-export async function getHistory(limit = 50): Promise<RspamdHistory> {
-  const { result, body } = await controllerGet(`/history?from=0&to=${limit - 1}`);
-  if (!result.reachable) return { ...result, rows: [] };
+/** Fetches history rows `0..to`, normalized and newest first. */
+async function historyRows(
+  to: number,
+): Promise<{ result: ControllerResult; rows: RspamdHistoryRow[] }> {
+  const { result, body } = await controllerGet(`/history?from=0&to=${to}`);
+  if (!result.reachable) return { result, rows: [] };
   const raw = Array.isArray(body)
     ? body
     : body && typeof body === 'object' && Array.isArray((body as { rows?: unknown }).rows)
@@ -343,8 +346,38 @@ export async function getHistory(limit = 50): Promise<RspamdHistory> {
     .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object')
     .map(historyRow)
     .filter((r): r is RspamdHistoryRow => r !== null)
-    .sort((a, b) => b.time.localeCompare(a.time))
-    // Some controller versions ignore from/to and return everything.
-    .slice(0, limit);
-  return { ...result, rows };
+    .sort((a, b) => b.time.localeCompare(a.time));
+  return { result, rows };
+}
+
+/** Recently scanned messages, newest first, from `/history`. */
+export async function getHistory(limit = 50): Promise<RspamdHistory> {
+  const { result, rows } = await historyRows(limit - 1);
+  // Some controller versions ignore from/to and return everything.
+  return { ...result, rows: rows.slice(0, limit) };
+}
+
+/**
+ * How many history rows to scan for rejects. Rspamd keeps a bounded ring
+ * buffer (200 rows by default, `nrows` in history_redis); this only caps a
+ * very large one.
+ */
+const REJECTED_SCAN_ROWS = 10_000;
+
+/** One page of rejected messages (action `reject`), newest first. */
+export async function getRejected(page = 1, pageSize = 50): Promise<RspamdRejectedPage> {
+  const { result, rows } = await historyRows(REJECTED_SCAN_ROWS - 1);
+  const rejected = rows.filter((r) => r.action === 'reject');
+  const total = rejected.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(Math.max(1, page), pageCount);
+  const start = (current - 1) * pageSize;
+  return {
+    ...result,
+    rows: rejected.slice(start, start + pageSize),
+    total,
+    page: current,
+    pageSize,
+    pageCount,
+  };
 }

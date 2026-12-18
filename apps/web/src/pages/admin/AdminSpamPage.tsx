@@ -4,9 +4,11 @@ import {
   RSPAMD_ACTIONS,
   type RspamdAction,
   type RspamdGraphType,
+  type RspamdHistoryRow,
   type RspamdStatus,
 } from '@jmail/shared';
 import {
+  ActionIcon,
   Alert,
   Badge,
   Box,
@@ -16,6 +18,7 @@ import {
   Container,
   Group,
   Loader,
+  NumberInput,
   ScrollArea,
   SegmentedControl,
   SimpleGrid,
@@ -27,10 +30,17 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import {
+  IconChevronLeft,
+  IconChevronRight,
+  IconChevronsLeft,
+  IconChevronsRight,
+} from '@tabler/icons-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   getRspamdCounters,
   getRspamdHistory,
+  getRspamdRejected,
   getRspamdStatus,
   getRspamdThroughput,
 } from '../../api/admin';
@@ -397,15 +407,85 @@ function TopSymbols({ refetchInterval }: { refetchInterval: number | false }) {
   );
 }
 
-function RecentHistory({ refetchInterval }: { refetchInterval: number | false }) {
+/** Table of scanned messages, shared by the recent-history and rejected panels. */
+function HistoryTable({ rows }: { rows: RspamdHistoryRow[] }) {
   const format = useDateFormat();
+  const showSender = rows.some((r) => r.sender || r.subject);
+  return (
+    <ScrollArea>
+      <Table fz="sm" striped highlightOnHover miw={760}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Time</Table.Th>
+            <Table.Th>Action</Table.Th>
+            <Table.Th ta="right">Score</Table.Th>
+            {showSender ? <Table.Th>From / subject</Table.Th> : null}
+            <Table.Th>Message-ID / IP</Table.Th>
+            <Table.Th>Symbols</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((r, i) => (
+            <Table.Tr key={`${r.time}-${r.messageId ?? i}`}>
+              <Table.Td style={{ whiteSpace: 'nowrap' }}>{format.full(r.time)}</Table.Td>
+              <Table.Td>
+                <ActionLabel action={r.action} />
+              </Table.Td>
+              <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                {fmt(r.score, 2)}
+                {r.requiredScore !== null ? (
+                  <Text span size="xs" c="dimmed">
+                    {' '}
+                    / {fmt(r.requiredScore, 1)}
+                  </Text>
+                ) : null}
+              </Table.Td>
+              {showSender ? (
+                <Table.Td maw={220}>
+                  <Text size="sm" truncate>
+                    {r.sender ?? '—'}
+                  </Text>
+                  <Text size="xs" c="dimmed" truncate>
+                    {r.subject ?? ''}
+                  </Text>
+                </Table.Td>
+              ) : null}
+              <Table.Td maw={220}>
+                <Text size="sm" truncate>
+                  {r.messageId ?? '—'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {r.ip ?? ''}
+                </Text>
+              </Table.Td>
+              <Table.Td maw={260}>
+                <Tooltip
+                  label={r.symbols.join(', ')}
+                  multiline
+                  w={320}
+                  disabled={r.symbols.length <= 3}
+                >
+                  <Text size="xs" c="dimmed" lineClamp={2}>
+                    {r.symbols.slice(0, 3).join(', ')}
+                    {r.symbols.length > 3 ? ` +${r.symbols.length - 3}` : ''}
+                  </Text>
+                </Tooltip>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </ScrollArea>
+  );
+}
+
+function RecentHistory({ refetchInterval }: { refetchInterval: number | false }) {
   const history = useQuery({
     queryKey: ['rspamdHistory'],
     queryFn: () => getRspamdHistory(50),
     refetchInterval,
   });
   const rows = history.data?.rows ?? [];
-  const showSender = rows.some((r) => r.sender || r.subject);
   return (
     <Panel title="Recently scanned">
       {history.isLoading ? (
@@ -417,71 +497,152 @@ function RecentHistory({ refetchInterval }: { refetchInterval: number | false })
           No messages scanned yet.
         </Text>
       ) : (
-        <ScrollArea>
-          <Table fz="sm" striped highlightOnHover miw={760}>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Time</Table.Th>
-                <Table.Th>Action</Table.Th>
-                <Table.Th ta="right">Score</Table.Th>
-                {showSender ? <Table.Th>From / subject</Table.Th> : null}
-                <Table.Th>Message-ID / IP</Table.Th>
-                <Table.Th>Symbols</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {rows.map((r, i) => (
-                <Table.Tr key={`${r.time}-${r.messageId ?? i}`}>
-                  <Table.Td style={{ whiteSpace: 'nowrap' }}>{format.full(r.time)}</Table.Td>
-                  <Table.Td>
-                    <ActionLabel action={r.action} />
-                  </Table.Td>
-                  <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
-                    {fmt(r.score, 2)}
-                    {r.requiredScore !== null ? (
-                      <Text span size="xs" c="dimmed">
-                        {' '}
-                        / {fmt(r.requiredScore, 1)}
-                      </Text>
-                    ) : null}
-                  </Table.Td>
-                  {showSender ? (
-                    <Table.Td maw={220}>
-                      <Text size="sm" truncate>
-                        {r.sender ?? '—'}
-                      </Text>
-                      <Text size="xs" c="dimmed" truncate>
-                        {r.subject ?? ''}
-                      </Text>
-                    </Table.Td>
-                  ) : null}
-                  <Table.Td maw={220}>
-                    <Text size="sm" truncate>
-                      {r.messageId ?? '—'}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      {r.ip ?? ''}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td maw={260}>
-                    <Tooltip
-                      label={r.symbols.join(', ')}
-                      multiline
-                      w={320}
-                      disabled={r.symbols.length <= 3}
-                    >
-                      <Text size="xs" c="dimmed" lineClamp={2}>
-                        {r.symbols.slice(0, 3).join(', ')}
-                        {r.symbols.length > 3 ? ` +${r.symbols.length - 3}` : ''}
-                      </Text>
-                    </Tooltip>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </ScrollArea>
+        <HistoryTable rows={rows} />
       )}
+    </Panel>
+  );
+}
+
+/** First / previous / page box / next / last. */
+function Pager({
+  page,
+  pageCount,
+  onChange,
+  disabled,
+}: {
+  page: number;
+  pageCount: number;
+  onChange: (page: number) => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState<string | number>(page);
+  useEffect(() => setDraft(page), [page]);
+  const go = (p: number) => onChange(Math.min(Math.max(1, Math.round(p)), pageCount));
+  const commit = () => {
+    const n = Number(draft);
+    if (Number.isFinite(n) && n >= 1) go(n);
+    else setDraft(page);
+  };
+  const atStart = disabled || page <= 1;
+  const atEnd = disabled || page >= pageCount;
+  return (
+    <Group gap={6} wrap="nowrap" aria-label="Pagination">
+      <Tooltip label="First page">
+        <ActionIcon
+          variant="default"
+          onClick={() => go(1)}
+          disabled={atStart}
+          aria-label="First page"
+        >
+          <IconChevronsLeft size={16} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="Previous page">
+        <ActionIcon
+          variant="default"
+          onClick={() => go(page - 1)}
+          disabled={atStart}
+          aria-label="Previous page"
+        >
+          <IconChevronLeft size={16} />
+        </ActionIcon>
+      </Tooltip>
+      <NumberInput
+        size="xs"
+        w={70}
+        min={1}
+        max={pageCount}
+        allowDecimal={false}
+        allowNegative={false}
+        hideControls
+        value={draft}
+        onChange={setDraft}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+        }}
+        disabled={disabled}
+        aria-label="Page number"
+      />
+      <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+        of {fmt(pageCount)}
+      </Text>
+      <Tooltip label="Next page">
+        <ActionIcon
+          variant="default"
+          onClick={() => go(page + 1)}
+          disabled={atEnd}
+          aria-label="Next page"
+        >
+          <IconChevronRight size={16} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="Last page">
+        <ActionIcon
+          variant="default"
+          onClick={() => go(pageCount)}
+          disabled={atEnd}
+          aria-label="Last page"
+        >
+          <IconChevronsRight size={16} />
+        </ActionIcon>
+      </Tooltip>
+    </Group>
+  );
+}
+
+const REJECTED_PAGE_SIZE = 50;
+
+function RejectedMessages({ refetchInterval }: { refetchInterval: number | false }) {
+  const [page, setPage] = useState(1);
+  const rejected = useQuery({
+    queryKey: ['rspamdRejected', page],
+    queryFn: () => getRspamdRejected(page, REJECTED_PAGE_SIZE),
+    refetchInterval,
+    placeholderData: (prev) => prev,
+  });
+  const data = rejected.data;
+  // The server clamps an out-of-range page (e.g. after old rejects rotate out).
+  useEffect(() => {
+    if (data && data.page !== page) setPage(data.page);
+  }, [data, page]);
+  const rows = data?.rows ?? [];
+  const first = data && data.total ? (data.page - 1) * data.pageSize + 1 : 0;
+  const last = data ? first + rows.length - (rows.length ? 1 : 0) : 0;
+  return (
+    <Panel
+      title="Rejected"
+      actions={
+        data?.reachable && data.total > 0 ? (
+          <Group gap="sm">
+            <Text size="xs" c="dimmed">
+              {fmt(first)}–{fmt(last)} of {fmt(data.total)}
+            </Text>
+            <Pager
+              page={data.page}
+              pageCount={data.pageCount}
+              onChange={setPage}
+              disabled={rejected.isFetching && rejected.isPlaceholderData}
+            />
+          </Group>
+        ) : null
+      }
+    >
+      {rejected.isLoading ? (
+        <Loader size="sm" />
+      ) : !data?.reachable ? (
+        <Unavailable error={data?.error ?? null} />
+      ) : rows.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          No rejected messages in the scan history.
+        </Text>
+      ) : (
+        <HistoryTable rows={rows} />
+      )}
+      <Text size="xs" c="dimmed">
+        Messages Rspamd rejected, newest first, from the controller&apos;s scan history (which keeps
+        a limited number of recent messages).
+      </Text>
     </Panel>
   );
 }
@@ -624,6 +785,8 @@ export function AdminSpamPage() {
                 )}
               </Panel>
             </SimpleGrid>
+
+            <RejectedMessages refetchInterval={refetchInterval} />
 
             <RecentHistory refetchInterval={refetchInterval} />
           </>
