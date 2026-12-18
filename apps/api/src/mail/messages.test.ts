@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageSummary } from '@jmail/shared';
-import { applyMessageListOptions, extractRawHeaders, parseMessageHeaderDate } from './messages.js';
+import {
+  applyMessageListOptions,
+  extractRawHeaders,
+  pageUidsByDate,
+  parseMessageHeaderDate,
+} from './messages.js';
 
 describe('extractRawHeaders', () => {
   it('extracts CRLF-separated headers', () => {
@@ -98,5 +103,25 @@ describe('applyMessageListOptions', () => {
         'dateDesc',
       ).map((m) => m.uid),
     ).toEqual([2, 3, 1, 4]);
+  });
+});
+
+describe('pageUidsByDate', () => {
+  // Delivery (UID) order deliberately differs from Date order, with ties, as
+  // with moved or imported mail. The cold-cache page must match the page the
+  // full listing gives, or the list reshuffles once the full cache is ready.
+  const day = (n: number) => `2026-01-${String(n).padStart(2, '0')}T00:00:00.000Z`;
+  const folder: MessageSummary[] = [7, 1, 9, 3, 3, 8, 2, 9, 5, 1, 6, 4].map((d, i) => ({
+    ...baseSummary,
+    uid: i + 1,
+    date: day(d),
+  }));
+  const keys = folder.map((m) => ({ uid: m.uid, time: Date.parse(m.date) }));
+
+  it.each(['dateDesc', 'dateAsc'] as const)('agrees with the full listing for %s', (sort) => {
+    const full = applyMessageListOptions(folder, 'all', sort).map((m) => m.uid);
+    for (const page of [1, 2, 3, 4]) {
+      expect(pageUidsByDate(keys, sort, page, 5)).toEqual(full.slice((page - 1) * 5, page * 5));
+    }
   });
 });

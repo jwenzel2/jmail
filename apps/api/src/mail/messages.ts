@@ -92,14 +92,20 @@ export function extractRawHeaders(source: Buffer): string {
   return match ? text.slice(0, match.index) : text;
 }
 
+/**
+ * The date a message is listed and sorted by: its Date header, or the server's
+ * arrival time when the header is missing or unparseable. Needs only `headers:
+ * ['date']` and `internalDate`, so the cold-cache page lookup can order a whole
+ * folder without fetching envelopes, and still agree with the full listing.
+ */
+function messageDate(msg: FetchMessageObject): Date {
+  const headerDate = parseMessageHeaderDate(headerValue(msg.headers, 'date'));
+  return headerDate.getTime() !== 0 ? headerDate : parseMessageHeaderDate(msg.internalDate);
+}
+
 function toSummary(msg: FetchMessageObject): MessageSummary {
   const env = msg.envelope;
-  const headerDate = parseMessageHeaderDate(headerValue(msg.headers, 'date'));
-  // Fall back to envelope date then internalDate when the Date header is absent or unparseable.
-  const date =
-    headerDate.getTime() !== 0
-      ? headerDate
-      : parseMessageHeaderDate(env?.date ?? msg.internalDate);
+  const date = messageDate(msg);
   return {
     uid: msg.uid,
     subject: env?.subject ?? '',
@@ -124,6 +130,13 @@ const summaryFetchQuery: FetchQueryObject = {
   headers: ['date'],
 };
 
+// Just enough to order a folder by date (see messageDate).
+const dateKeyFetchQuery: FetchQueryObject = {
+  uid: true,
+  internalDate: true,
+  headers: ['date'],
+};
+
 // Used only for the hasAttachments filter — bodyStructure is expensive so we
 // avoid it on every fetch and request it only when the result is actually needed.
 const summaryFetchQueryFull: FetchQueryObject = {
@@ -142,6 +155,27 @@ function normalizedSubject(summary: MessageSummary): string {
 
 function compareDate(a: MessageSummary, b: MessageSummary): number {
   return Date.parse(a.date) - Date.parse(b.date) || a.uid - b.uid;
+}
+
+export interface DateKey {
+  uid: number;
+  time: number;
+}
+
+/**
+ * Picks one page of UIDs from a whole folder's date keys, in the same order
+ * applyMessageListOptions gives the full listing (date, then UID).
+ */
+export function pageUidsByDate(
+  keys: readonly DateKey[],
+  sort: 'dateDesc' | 'dateAsc',
+  page: number,
+  pageSize: number,
+): number[] {
+  const asc = (a: DateKey, b: DateKey) => a.time - b.time || a.uid - b.uid;
+  const ordered = [...keys].sort(sort === 'dateAsc' ? asc : (a, b) => asc(b, a));
+  const start = (page - 1) * pageSize;
+  return ordered.slice(start, start + pageSize).map((key) => key.uid);
 }
 
 function compareText(a: string, b: string): number {
@@ -486,32 +520,28 @@ export async function listMessages(
         return pageMessages(folder, page, pageSize, applyMessageListOptions(messages, filter, sort));
       }
 
-      // 'all' filter, date sort, cold cache: sequence-number pagination.
-      // IMAP sequence numbers are assigned in delivery order (1 = oldest,
-      // mbox.exists = newest), so they are a reliable proxy for date order.
-      // We fetch only the current page's slice, returning immediately, then
-      // populate the full 'all' cache in the background for filter/sort changes.
+      // 'all' filter, date sort, cold cache. Order the whole folder by date
+      // using only each message's Date header and arrival time, then fetch
+      // full summaries for just this page. Delivery (sequence) order is not
+      // date order: moved, imported or late-delivered mail would put the wrong
+      // messages on the page, and the list would reshuffle once the full cache
+      // below is ready. Populate that cache in the background for later pages,
+      // filters and sorts.
       if (sort === 'dateDesc' || sort === 'dateAsc') {
-        const total = mbox.exists;
-
-        let seqRange: string;
-        if (sort === 'dateDesc') {
-          const hi = total - (page - 1) * pageSize;
-          if (hi <= 0) return { folder, total, page, pageSize, messages: [] };
-          seqRange = `${Math.max(1, hi - pageSize + 1)}:${hi}`;
-        } else {
-          const lo = (page - 1) * pageSize + 1;
-          if (lo > total) return { folder, total, page, pageSize, messages: [] };
-          seqRange = `${lo}:${Math.min(total, lo + pageSize - 1)}`;
+        const keys: DateKey[] = [];
+        for await (const msg of client.fetch('1:*', dateKeyFetchQuery)) {
+          keys.push({ uid: msg.uid, time: messageDate(msg).getTime() });
         }
-
+        const total = keys.length;
+        const uids = pageUidsByDate(keys, sort, page, pageSize);
         const messages: MessageSummary[] = [];
-        for await (const msg of client.fetch(seqRange, summaryFetchQuery)) {
-          messages.push(toSummary(msg));
+        if (uids.length > 0) {
+          for await (const msg of client.fetch(uids, summaryFetchQuery, { uid: true })) {
+            messages.push(toSummary(msg));
+          }
         }
         messages.sort(sort === 'dateDesc' ? (a, b) => compareDate(b, a) : (a, b) => compareDate(a, b));
 
-        // Seed the full cache in the background so filter/sort changes are fast.
         void backgroundFillCache(sid, email, folder);
 
         return { folder, total, page, pageSize, messages };
