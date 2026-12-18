@@ -28,9 +28,10 @@ import {
   IconSourceCode,
   IconTrash,
 } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { attachmentUrl, messageSourceUrl, messageWindowUrl } from '../api/mail';
 import { formatAddressFull, formatBytes, formatFullDate } from '../utils/format';
+import { hasRemoteContent } from '../utils/remoteContent';
 import { openMessagePopup } from '../utils/windows';
 
 function buildSrcDoc(html: string, allowImages: boolean): string {
@@ -38,8 +39,6 @@ function buildSrcDoc(html: string, allowImages: boolean): string {
   const csp = `default-src 'none'; ${imgSrc} style-src 'unsafe-inline'; font-src data:;`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>body{font-family:system-ui,sans-serif;margin:8px;color:#222;word-wrap:break-word}img{max-width:100%}a{color:#2f6fed}</style></head><body>${html}</body></html>`;
 }
-
-const REMOTE_RE = /src=["']https?:|url\(\s*['"]?https?:/i;
 
 export function MessageView({
   message,
@@ -62,10 +61,12 @@ export function MessageView({
 }) {
   const [showImages, setShowImages] = useState(false);
   const [showHeaders, setShowHeaders] = useState(false);
-  const hasRemote = useMemo(
-    () => (message.html ? REMOTE_RE.test(message.html) : false),
-    [message.html],
-  );
+  // "Load images" applies to one message only. Callers key this component by
+  // message, but reset here too so a reused instance never carries it over.
+  useEffect(() => {
+    setShowImages(false);
+  }, [message.folder, message.uid]);
+  const hasRemote = useMemo(() => hasRemoteContent(message.html), [message.html]);
   const visibleAttachments = message.attachments.filter((a) => !a.inline || a.filename);
 
   return (

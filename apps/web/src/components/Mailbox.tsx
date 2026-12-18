@@ -154,6 +154,7 @@ export function Mailbox() {
             </Center>
           ) : mb.message.data ? (
             <MessageView
+              key={`${mb.message.data.folder}:${mb.message.data.uid}`}
               message={mb.message.data}
               isJunk={mb.currentFolderRole === 'junk'}
               onReply={mb.openReply}
