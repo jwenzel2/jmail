@@ -1,5 +1,7 @@
 import {
   calendarEventInputSchema,
+  calendarReminderActionSchema,
+  type CalendarReminderList,
   calendarEventUpdateSchema,
   calendarImportSchema,
   type CalendarEventList,
@@ -13,13 +15,20 @@ import {
   deleteEvent,
   getEvent,
   listAllEvents,
+  listDueReminders,
   listEvents,
+  setReminderState,
   stopRecurrenceFrom,
   updateEvent,
   upsertImportedEvent,
 } from '../repositories/calendar.js';
 
 const idParams = z.object({ id: z.string().uuid() });
+const dueQuery = z.object({
+  // Look-ahead in seconds; the client schedules exact timers within it.
+  within: z.coerce.number().int().min(0).max(86_400).default(600),
+});
+const MAX_SNOOZE_MS = 7 * 86_400_000;
 const rangeQuery = z.object({
   from: z.string().datetime(),
   to: z.string().datetime(),
@@ -62,6 +71,28 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
     const event = await stopRecurrenceFrom(req.currentUser!.id, id);
     if (!event) return reply.notFound('event not found');
     return event;
+  });
+
+  app.get('/api/calendar/reminders/due', async (req): Promise<CalendarReminderList> => {
+    const { within } = dueQuery.parse(req.query);
+    return { reminders: await listDueReminders(req.currentUser!.id, within * 1000) };
+  });
+
+  app.post('/api/calendar/events/:id/reminder', async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const parsed = calendarReminderActionSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest('invalid reminder action');
+    const action = parsed.data;
+    if (action.action === 'snooze') {
+      const until = Date.parse(action.until);
+      if (until <= Date.now() || until > Date.now() + MAX_SNOOZE_MS) {
+        return reply.badRequest('snooze time must be within the next 7 days');
+      }
+    }
+    if (!(await setReminderState(req.currentUser!.id, id, action))) {
+      return reply.notFound('event not found');
+    }
+    return { ok: true };
   });
 
   app.post('/api/calendar/import', async (req) => {

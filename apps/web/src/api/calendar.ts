@@ -1,4 +1,6 @@
 import type {
+  CalendarReminderAction,
+  CalendarReminderList,
   CalendarEvent,
   CalendarEventInput,
   CalendarEventList,
@@ -30,3 +32,13 @@ export const calendarExportUrl = '/api/calendar/export.ics';
 
 export const eventExportUrl = (id: string) =>
   `/api/calendar/events/${encodeURIComponent(id)}/export.ics`;
+
+export const getDueReminders = (withinSeconds: number) =>
+  apiGet<CalendarReminderList>(`/api/calendar/reminders/due?within=${withinSeconds}`);
+
+export const setReminderState = (eventId: string, action: CalendarReminderAction) =>
+  apiSend<{ ok: boolean }>(
+    'POST',
+    `/api/calendar/events/${encodeURIComponent(eventId)}/reminder`,
+    action,
+  );

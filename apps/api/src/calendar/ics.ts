@@ -1,4 +1,4 @@
-import type { CalendarEvent, CalendarEventInput } from '@jmail/shared';
+import { MAX_REMINDER_MINUTES, type CalendarEvent, type CalendarEventInput } from '@jmail/shared';
 import { randomUUID } from 'node:crypto';
 
 export interface ImportedCalendarEvent extends CalendarEventInput {
@@ -113,13 +113,81 @@ function property(line: string): { name: string; params: string; value: string }
   };
 }
 
+/** RFC 5545 duration (e.g. -PT15M, -P1D, -P1W, PT0S) in signed minutes. */
+export function parseDurationMinutes(value: string): number | null {
+  const match = value
+    .trim()
+    .toUpperCase()
+    .match(/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  if (!match || value.trim().toUpperCase().replace(/^[+-]/, '') === 'P') return null;
+  const [, sign, w, d, h, m, sec] = match;
+  const total =
+    Number(w ?? 0) * 10080 +
+    Number(d ?? 0) * 1440 +
+    Number(h ?? 0) * 60 +
+    Number(m ?? 0) +
+    Math.floor(Number(sec ?? 0) / 60);
+  return sign === '-' ? -total : total;
+}
+
+function formatDuration(minutes: number): string {
+  if (minutes === 0) return 'PT0S';
+  if (minutes % 10080 === 0) return `-P${minutes / 10080}W`;
+  if (minutes % 1440 === 0) return `-P${minutes / 1440}D`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `-PT${h ? `${h}H` : ''}${m ? `${m}M` : ''}`;
+}
+
+/**
+ * Minutes before the event start for a VALARM TRIGGER, or null if the
+ * trigger isn't a "before start" reminder jmail can represent (e.g. relative
+ * to the end, or after the start).
+ */
+function reminderFromTrigger(
+  trigger: { params: string; value: string },
+  start: Date,
+): number | null {
+  let minutes: number | null = null;
+  if (trigger.params.includes('VALUE=DATE-TIME')) {
+    const at = parseDate(trigger.value, false, trigger.params);
+    if (at) minutes = Math.round((start.getTime() - at.getTime()) / 60_000);
+  } else {
+    if (trigger.params.includes('RELATED=END')) return null;
+    const offset = parseDurationMinutes(trigger.value);
+    if (offset !== null) minutes = offset === 0 ? 0 : -offset;
+  }
+  if (minutes === null || minutes < 0 || minutes > MAX_REMINDER_MINUTES) return null;
+  return minutes;
+}
+
 export function parseIcs(content: string): ImportedCalendarEvent[] {
   const events: ImportedCalendarEvent[] = [];
   let fields: Map<string, { params: string; value: string }> | null = null;
+  // Properties inside a VALARM belong to the alarm, not the event (an alarm
+  // has its own DESCRIPTION); only the first alarm's TRIGGER is kept.
+  let inAlarm = false;
+  let trigger: { params: string; value: string } | null = null;
 
   for (const line of unfold(content)) {
-    if (line.toUpperCase() === 'BEGIN:VEVENT') {
+    const upper = line.toUpperCase();
+    if (upper === 'BEGIN:VEVENT') {
       fields = new Map();
+      trigger = null;
+      inAlarm = false;
+      continue;
+    }
+    if (upper === 'BEGIN:VALARM') {
+      inAlarm = true;
+      continue;
+    }
+    if (upper === 'END:VALARM') {
+      inAlarm = false;
+      continue;
+    }
+    if (inAlarm) {
+      const parsed = property(line);
+      if (parsed?.name === 'TRIGGER' && !trigger && fields) trigger = parsed;
       continue;
     }
     if (line.toUpperCase() === 'END:VEVENT') {
@@ -142,6 +210,7 @@ export function parseIcs(content: string): ImportedCalendarEvent[] {
           endsAt: end.toISOString(),
           allDay,
           recurrence: null,
+          reminderMinutes: trigger ? reminderFromTrigger(trigger, start) : null,
         });
       }
       fields = null;
@@ -167,6 +236,15 @@ export function eventToIcsLines(event: CalendarEvent): string[] {
     `SUMMARY:${escapeText(event.title)}`,
     ...(event.description ? [`DESCRIPTION:${escapeText(event.description)}`] : []),
     ...(event.location ? [`LOCATION:${escapeText(event.location)}`] : []),
+    ...(event.reminderMinutes !== null
+      ? [
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${escapeText(event.title)}`,
+          `TRIGGER:${formatDuration(event.reminderMinutes)}`,
+          'END:VALARM',
+        ]
+      : []),
     'END:VEVENT',
   ];
 }

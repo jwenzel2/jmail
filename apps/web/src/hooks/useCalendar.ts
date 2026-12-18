@@ -11,7 +11,11 @@ export function useCalendarEvents(from: string, to: string) {
 
 function useInvalidateCalendar() {
   const qc = useQueryClient();
-  return () => void qc.invalidateQueries({ queryKey: ['calendarEvents'] });
+  return () => {
+    void qc.invalidateQueries({ queryKey: ['calendarEvents'] });
+    // Edits can add, move or remove reminders.
+    void qc.invalidateQueries({ queryKey: ['calendarReminders'] });
+  };
 }
 
 export function useCreateCalendarEvent() {

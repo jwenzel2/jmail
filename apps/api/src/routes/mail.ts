@@ -68,7 +68,12 @@ function smtpMessage(err: unknown): string {
 }
 
 function isMessageSizeError(err: unknown): boolean {
-  const error = err as { responseCode?: unknown; code?: unknown; response?: unknown; message?: unknown };
+  const error = err as {
+    responseCode?: unknown;
+    code?: unknown;
+    response?: unknown;
+    message?: unknown;
+  };
   const text = [error.code, error.response, error.message].filter(Boolean).join(' ');
   return error.responseCode === 552 || /size|too large|exceed/i.test(text);
 }
@@ -216,30 +221,42 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
+      Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
 
     const send = (payload: object) => {
-      try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* client gone */ }
+      try {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        /* client gone */
+      }
     };
 
     send({ type: 'connected' });
 
-    let stopIdle: (() => void) = () => {};
+    let stopIdle: () => void = () => {};
     try {
       stopIdle = await startIdleWatch(sid, email, 'INBOX', (added) => {
         // Bust the server-side cache so the next client fetch sees fresh data.
         invalidateFolderCache(sid, email);
         send({ type: 'mail', folder: 'INBOX', newCount: added });
       });
-    } catch { /* IDLE unavailable; SSE still provides heartbeats */ }
+    } catch {
+      /* IDLE unavailable; SSE still provides heartbeats */
+    }
 
     const heartbeat = setInterval(() => {
-      try { res.write(': heartbeat\n\n'); } catch { /* client gone */ }
+      try {
+        res.write(': heartbeat\n\n');
+      } catch {
+        /* client gone */
+      }
     }, 25_000);
 
-    await new Promise<void>((resolve) => { req.raw.on('close', resolve); });
+    await new Promise<void>((resolve) => {
+      req.raw.on('close', resolve);
+    });
 
     clearInterval(heartbeat);
     stopIdle();

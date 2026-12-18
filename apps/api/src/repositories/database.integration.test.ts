@@ -11,7 +11,11 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
     const { createContact, listContacts, updateContact } = await import('./contacts.js');
     const { createSession, getSessionUser } = await import('./sessions.js');
     const { createMobileAuthCode, consumeMobileAuthCode } = await import('./mobileAuth.js');
-    const { upsertImportedEvent } = await import('./calendar.js');
+    const { createEvent, listDueReminders, setReminderState, updateEvent, upsertImportedEvent } =
+      await import('./calendar.js');
+    const { getPrefs, updatePrefs } = await import('./prefs.js');
+    const { countSounds, createSound, deleteSound, getSoundData, listSounds } =
+      await import('./sounds.js');
     const sub = randomUUID();
     const email = sub + '@example.org';
     try {
@@ -45,6 +49,7 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
         allDay: false,
         description: null,
         location: null,
+        reminderMinutes: null,
       };
       const first = await upsertImportedEvent(user.id, event);
       expect(await upsertImportedEvent(user.id, { ...event, title: 'Updated' })).toMatchObject({
@@ -53,6 +58,78 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
         title: 'Updated',
         allDay: false,
       });
+
+      // Preferences: defaults, deep merge, persistence.
+      expect((await getPrefs(user.id)).mailbox.pageSize).toBe(50);
+      await updatePrefs(user.id, { mailbox: { pageSize: 100 } });
+      await updatePrefs(user.id, { notifications: { newMail: { volume: 0.25 } } });
+      const prefs = await getPrefs(user.id);
+      expect(prefs.mailbox.pageSize).toBe(100);
+      expect(prefs.notifications.newMail).toMatchObject({ volume: 0.25, enabled: true });
+
+      // Sounds: binary round trip and ownership.
+      const audio = Buffer.from([0x49, 0x44, 0x33, 0x00, 0xff, 0x10, 0x80]);
+      const sound = await createSound(user.id, {
+        name: 'Beep',
+        mimeType: 'audio/mpeg',
+        data: audio,
+      });
+      expect(sound).toMatchObject({ name: 'Beep', mimeType: 'audio/mpeg', size: audio.length });
+      expect(await countSounds(user.id)).toBe(1);
+      expect((await listSounds(user.id)).map((s) => s.id)).toEqual([sound.id]);
+      expect((await getSoundData(user.id, sound.id))?.data.equals(audio)).toBe(true);
+      expect(await getSoundData(randomUUID(), sound.id)).toBeNull();
+      expect(await deleteSound(user.id, sound.id)).toBe(true);
+      expect(await countSounds(user.id)).toBe(0);
+
+      // Reminders: due window, snooze, re-arm on move, dismiss.
+      const now = new Date();
+      const startsAt = new Date(now.getTime() + 20 * 60_000);
+      const meeting = await createEvent(user.id, {
+        title: 'Reminder test',
+        description: null,
+        location: null,
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+        allDay: false,
+        recurrence: null,
+        reminderMinutes: 15,
+      });
+      expect(meeting.reminderMinutes).toBe(15);
+      const due = (within: number) =>
+        listDueReminders(user.id, within * 60_000).then((list) => list.map((r) => r.eventId));
+      expect(await due(1)).toEqual([]); // fires in ~5 minutes
+      expect(await due(10)).toEqual([meeting.id]);
+      const snoozeUntil = new Date(now.getTime() + 30 * 60_000).toISOString();
+      expect(
+        await setReminderState(user.id, meeting.id, { action: 'snooze', until: snoozeUntil }),
+      ).toBe(true);
+      expect(await due(10)).toEqual([]);
+      expect((await listDueReminders(user.id, 40 * 60_000))[0]?.snoozedUntil).toBe(snoozeUntil);
+      await updateEvent(user.id, meeting.id, {
+        startsAt: new Date(startsAt.getTime() + 60_000).toISOString(),
+        endsAt: new Date(startsAt.getTime() + 3_660_000).toISOString(),
+      });
+      expect(await due(10)).toEqual([meeting.id]); // moving it cleared the snooze
+      await setReminderState(user.id, meeting.id, { action: 'dismiss' });
+      expect(await due(60)).toEqual([]);
+      expect(await setReminderState(randomUUID(), meeting.id, { action: 'dismiss' })).toBe(false);
+
+      const series = await createEvent(user.id, {
+        title: 'Daily',
+        description: null,
+        location: null,
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + 600_000).toISOString(),
+        allDay: false,
+        recurrence: 'daily',
+        reminderMinutes: 5,
+      });
+      const occurrences = await pool.query<{ n: number | string }>(
+        'select count(*) as n from calendar_events where series_id = $1 and reminder_minutes = 5',
+        [series.seriesId],
+      );
+      expect(Number(occurrences.rows[0]?.n)).toBeGreaterThan(300);
     } finally {
       try {
         await pool.query('delete from users where oidc_sub=$1', [sub]);

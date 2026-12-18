@@ -1,6 +1,6 @@
 import type { CalendarEvent } from '@jmail/shared';
 import { describe, expect, it } from 'vitest';
-import { createIcs, parseIcs } from './ics.js';
+import { createIcs, parseDurationMinutes, parseIcs } from './ics.js';
 
 const event: CalendarEvent = {
   id: '74a9e964-13c2-49ea-9610-8e419d14fb39',
@@ -13,6 +13,7 @@ const event: CalendarEvent = {
   allDay: false,
   seriesId: null,
   recurrence: null,
+  reminderMinutes: null,
 };
 
 describe('ICS codec', () => {
@@ -48,5 +49,60 @@ describe('ICS codec', () => {
       startsAt: '2026-06-15T14:00:00.000Z',
       endsAt: '2026-06-15T15:00:00.000Z',
     });
+  });
+
+  it('round trips reminders as VALARM triggers', () => {
+    for (const reminderMinutes of [0, 15, 90, 1440, 10080]) {
+      expect(parseIcs(createIcs([{ ...event, reminderMinutes }]))[0]?.reminderMinutes).toBe(
+        reminderMinutes,
+      );
+    }
+    expect(parseIcs(createIcs([event]))[0]?.reminderMinutes).toBeNull();
+  });
+
+  it('keeps alarm properties out of the event', () => {
+    const imported = parseIcs(
+      [
+        'BEGIN:VCALENDAR',
+        'BEGIN:VEVENT',
+        'UID:alarm@example.com',
+        'DTSTART:20260615T140000Z',
+        'DTEND:20260615T150000Z',
+        'SUMMARY:Standup',
+        'DESCRIPTION:Event notes',
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        'DESCRIPTION:Reminder text',
+        'TRIGGER;RELATED=START:-PT10M',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'TRIGGER:-P1D',
+        'END:VALARM',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    );
+    expect(imported[0]).toMatchObject({ description: 'Event notes', reminderMinutes: 10 });
+  });
+
+  it('imports absolute triggers and ignores ones it cannot represent', () => {
+    const withTrigger = (trigger: string) =>
+      parseIcs(
+        `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:t@example.com\r\nDTSTART:20260615T140000Z\r\nDTEND:20260615T150000Z\r\nSUMMARY:x\r\nBEGIN:VALARM\r\n${trigger}\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`,
+      )[0]?.reminderMinutes;
+    expect(withTrigger('TRIGGER;VALUE=DATE-TIME:20260615T133000Z')).toBe(30);
+    expect(withTrigger('TRIGGER;RELATED=END:-PT5M')).toBeNull();
+    expect(withTrigger('TRIGGER:PT5M')).toBeNull();
+  });
+
+  it('parses RFC 5545 durations', () => {
+    expect(parseDurationMinutes('-PT15M')).toBe(-15);
+    expect(parseDurationMinutes('-PT1H30M')).toBe(-90);
+    expect(parseDurationMinutes('-P1DT2H')).toBe(-1560);
+    expect(parseDurationMinutes('-P2W')).toBe(-20160);
+    expect(parseDurationMinutes('PT0S')).toBe(0);
+    expect(parseDurationMinutes('P')).toBeNull();
+    expect(parseDurationMinutes('soon')).toBeNull();
   });
 });

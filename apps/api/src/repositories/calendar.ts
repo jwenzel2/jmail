@@ -2,6 +2,8 @@ import type {
   CalendarEvent,
   CalendarEventInput,
   CalendarEventUpdate,
+  CalendarReminder,
+  CalendarReminderAction,
   RecurrenceFrequency,
 } from '@jmail/shared';
 import { randomUUID } from 'node:crypto';
@@ -20,12 +22,14 @@ const SELECT_EVENT = `select id,
                              ends_at as "endsAt",
                              all_day as "allDay",
                              series_id as "seriesId",
-                             recurrence
+                             recurrence,
+                             reminder_minutes as "reminderMinutes"
                         from calendar_events`;
 
 const RETURNING = `returning id, ical_uid as "icalUid", title, description, location,
                              starts_at as "startsAt", ends_at as "endsAt", all_day as "allDay",
-                             series_id as "seriesId", recurrence`;
+                             series_id as "seriesId", recurrence,
+                             reminder_minutes as "reminderMinutes"`;
 
 // Materialized occurrences generated per series. Bounded so a single repeating
 // event never explodes the table; the window each cap covers is generous
@@ -79,6 +83,7 @@ interface EventFields {
   description: string | null;
   location: string | null;
   allDay: boolean;
+  reminderMinutes: number | null;
 }
 
 /**
@@ -103,7 +108,7 @@ async function insertSeriesInstances(
     const end = new Date(start.getTime() + durationMs);
     const b = values.length;
     tuples.push(
-      `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10})`,
+      `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},$${b + 11})`,
     );
     values.push(
       userId,
@@ -116,12 +121,14 @@ async function insertSeriesInstances(
       fields.allDay,
       seriesId,
       freq,
+      fields.reminderMinutes,
     );
   }
   if (tuples.length === 0) return;
   await db.query(
     `insert into calendar_events
-       (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day, series_id, recurrence)
+       (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day, series_id,
+        recurrence, reminder_minutes)
      values ${tuples.join(',')}`,
     values,
   );
@@ -172,6 +179,7 @@ export async function createEvent(
     description: optional(input.description) ?? null,
     location: optional(input.location) ?? null,
     allDay: input.allDay,
+    reminderMinutes: input.reminderMinutes ?? null,
   };
 
   const client = await pool.connect();
@@ -179,8 +187,9 @@ export async function createEvent(
     await client.query('begin');
     const { rows } = await client.query<CalendarEvent>(
       `insert into calendar_events
-         (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day, series_id, recurrence)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day, series_id,
+          recurrence, reminder_minutes)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ${RETURNING}`,
       [
         userId,
@@ -193,6 +202,7 @@ export async function createEvent(
         fields.allDay,
         seriesId,
         freq,
+        fields.reminderMinutes,
       ],
     );
     await insertSeriesInstances(
@@ -220,9 +230,10 @@ export async function upsertImportedEvent(
 ): Promise<CalendarEvent> {
   const { rows } = await pool.query<CalendarEvent>(
     `insert into calendar_events
-       (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)
-     ${upsertClause(['user_id', 'ical_uid'], ['title', 'description', 'location', 'starts_at', 'ends_at', 'all_day'])}
+       (user_id, ical_uid, title, description, location, starts_at, ends_at, all_day,
+        reminder_minutes)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ${upsertClause(['user_id', 'ical_uid'], ['title', 'description', 'location', 'starts_at', 'ends_at', 'all_day', 'reminder_minutes'])}
      ${RETURNING}`,
     [
       userId,
@@ -233,6 +244,7 @@ export async function upsertImportedEvent(
       new Date(input.startsAt),
       new Date(input.endsAt),
       input.allDay,
+      input.reminderMinutes ?? null,
     ],
   );
   return serializeDates(rows[0] as CalendarEvent);
@@ -253,7 +265,13 @@ export async function updateEvent(
     startsAt: patch.startsAt ?? current.startsAt,
     endsAt: patch.endsAt ?? current.endsAt,
     allDay: patch.allDay ?? current.allDay,
+    reminderMinutes:
+      patch.reminderMinutes === undefined ? current.reminderMinutes : patch.reminderMinutes,
   };
+  // Moving the event or changing its offset re-arms a dismissed/snoozed reminder.
+  const rearm =
+    Date.parse(next.startsAt) !== Date.parse(current.startsAt) ||
+    next.reminderMinutes !== current.reminderMinutes;
   if (Date.parse(next.endsAt) <= Date.parse(next.startsAt)) throw new Error('invalid event range');
 
   // Turning a standalone event into a repeating one: assign a series and
@@ -267,7 +285,8 @@ export async function updateEvent(
     await client.query(
       `update calendar_events
         set title = $3, description = $4, location = $5, starts_at = $6, ends_at = $7,
-            all_day = $8, series_id = $9, recurrence = $10, updated_at = now()
+            all_day = $8, series_id = $9, recurrence = $10, reminder_minutes = $11,
+            updated_at = now()
       where user_id = $1 and id = $2`,
       [
         userId,
@@ -280,8 +299,15 @@ export async function updateEvent(
         next.allDay,
         seriesId,
         recurrence,
+        next.reminderMinutes,
       ],
     );
+    if (rearm) {
+      await client.query(
+        'delete from calendar_reminder_state where user_id = $1 and event_id = $2',
+        [userId, id],
+      );
+    }
     const { rows } = await client.query<CalendarEvent>(
       `${SELECT_EVENT} where user_id=$1 and id=$2`,
       [userId, id],
@@ -299,6 +325,7 @@ export async function updateEvent(
           description: next.description,
           location: next.location,
           allDay: next.allDay,
+          reminderMinutes: next.reminderMinutes,
         },
         new Date(next.startsAt),
         new Date(next.endsAt),
@@ -341,4 +368,88 @@ export async function deleteEvent(userId: string, id: string): Promise<boolean> 
     id,
   ]);
   return (result.rowCount ?? 0) > 0;
+}
+
+// All-day events are stored at UTC midnight but start at the user's local
+// midnight, up to 14 hours either side; widen the window so they're included.
+const ALL_DAY_SLACK_MS = 14 * 3_600_000;
+const MAX_REMINDER_MS = 40320 * 60_000;
+
+interface ReminderRow {
+  eventId: string;
+  title: string;
+  location: string | null;
+  startsAt: string | Date;
+  endsAt: string | Date;
+  allDay: boolean;
+  reminderMinutes: number;
+  snoozedUntil: string | Date | null;
+}
+
+/**
+ * Reminders that fire within `withinMs` from now, or already fired and are
+ * still relevant: not dismissed, and the event has not ended.
+ */
+export async function listDueReminders(
+  userId: string,
+  withinMs: number,
+  now = new Date(),
+): Promise<CalendarReminder[]> {
+  const horizon = now.getTime() + withinMs;
+  const { rows } = await pool.query<ReminderRow>(
+    `select e.id as "eventId", e.title, e.location, e.starts_at as "startsAt",
+            e.ends_at as "endsAt", e.all_day as "allDay",
+            e.reminder_minutes as "reminderMinutes", s.snoozed_until as "snoozedUntil"
+       from calendar_events e
+       left join calendar_reminder_state s on s.event_id = e.id
+      where e.user_id = $1
+        and e.reminder_minutes is not null
+        and e.ends_at > $2
+        and e.starts_at <= $3
+        and s.dismissed_at is null
+      order by e.starts_at`,
+    [
+      userId,
+      new Date(now.getTime() - ALL_DAY_SLACK_MS),
+      new Date(horizon + MAX_REMINDER_MS + ALL_DAY_SLACK_MS),
+    ],
+  );
+  return rows
+    .map((row) => ({
+      ...row,
+      startsAt: new Date(row.startsAt).toISOString(),
+      endsAt: new Date(row.endsAt).toISOString(),
+      reminderMinutes: Number(row.reminderMinutes),
+      snoozedUntil: row.snoozedUntil ? new Date(row.snoozedUntil).toISOString() : null,
+    }))
+    .filter((r) => {
+      const slack = r.allDay ? ALL_DAY_SLACK_MS : 0;
+      if (Date.parse(r.endsAt) + slack <= now.getTime()) return false;
+      const fireAt = r.snoozedUntil
+        ? Date.parse(r.snoozedUntil)
+        : Date.parse(r.startsAt) - r.reminderMinutes * 60_000 - slack;
+      return fireAt <= horizon;
+    });
+}
+
+/** Dismisses or snoozes an occurrence's reminder. False if the event isn't the user's. */
+export async function setReminderState(
+  userId: string,
+  eventId: string,
+  action: CalendarReminderAction,
+): Promise<boolean> {
+  const { rows } = await pool.query<{ id: string }>(
+    'select id from calendar_events where user_id = $1 and id = $2',
+    [userId, eventId],
+  );
+  if (!rows[0]) return false;
+  const dismissedAt = action.action === 'dismiss' ? new Date() : null;
+  const snoozedUntil = action.action === 'snooze' ? new Date(action.until) : null;
+  await pool.query(
+    `insert into calendar_reminder_state (event_id, user_id, dismissed_at, snoozed_until, updated_at)
+     values ($1, $2, $3, $4, now())
+     ${upsertClause(['event_id'], ['dismissed_at', 'snoozed_until'])}`,
+    [eventId, userId, dismissedAt, snoozedUntil],
+  );
+  return true;
 }

@@ -29,6 +29,7 @@ import { useLogout } from '../hooks/useSession';
 import { playSound } from '../utils/sounds';
 import { isTabLeader, startTabLeaderElection } from '../utils/tabLeader';
 import { PrefsEffects } from './PrefsEffects';
+import { ReminderCenter } from './ReminderCenter';
 
 function NavButton({ to, icon, label }: { to: string; icon: ReactNode; label: string }) {
   const { pathname } = useLocation();
@@ -84,6 +85,7 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
   return (
     <AppShell header={{ height: 56 }} padding={0}>
       <PrefsEffects />
+      <ReminderCenter />
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="lg" wrap="nowrap">

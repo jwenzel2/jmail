@@ -24,12 +24,9 @@ const idParams = z.object({ id: z.string().uuid() });
 export async function soundRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
-  app.get(
-    '/api/sounds',
-    async (req): Promise<NotificationSoundList> => ({
-      sounds: await listSounds(req.currentUser!.id),
-    }),
-  );
+  app.get('/api/sounds', async (req): Promise<NotificationSoundList> => ({
+    sounds: await listSounds(req.currentUser!.id),
+  }));
 
   app.post('/api/sounds', { bodyLimit: MAX_SOUND_BYTES * 2 }, async (req, reply) => {
     const userId = req.currentUser!.id;

@@ -146,13 +146,9 @@ export async function mobileRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get(
-    '/api/v1/me',
-    { preHandler: requireAuth },
-    async (req): Promise<SessionInfo> => ({
-      user: req.currentUser,
-    }),
-  );
+  app.get('/api/v1/me', { preHandler: requireAuth }, async (req): Promise<SessionInfo> => ({
+    user: req.currentUser,
+  }));
 
   app.get('/api/v1/accounts', { preHandler: requireAuth }, async (req) => ({
     accounts: await listMailAccounts(req.currentUser!.id),

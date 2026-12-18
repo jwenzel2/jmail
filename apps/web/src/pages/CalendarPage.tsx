@@ -1,4 +1,9 @@
-import type { CalendarEvent, CalendarEventInput, RecurrenceFrequency } from '@jmail/shared';
+import {
+  REMINDER_MINUTES_OPTIONS,
+  type CalendarEvent,
+  type CalendarEventInput,
+  type RecurrenceFrequency,
+} from '@jmail/shared';
 import {
   ActionIcon,
   Badge,
@@ -21,6 +26,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
+  IconBell,
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
@@ -35,6 +41,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { usePrefs } from '../hooks/usePrefs';
+import { reminderLabel } from '../utils/reminders';
 import { calendarExportUrl, eventExportUrl } from '../api/calendar';
 import {
   useCalendarEvents,
@@ -74,7 +81,17 @@ const addDays = (date: Date, days: number) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
-function emptyEvent(date: Date): CalendarEventInput {
+const reminderOptions = (current: number | null) => {
+  const values: number[] = [...REMINDER_MINUTES_OPTIONS];
+  // Keep an imported, non-standard offset selectable.
+  if (current !== null && !values.includes(current)) values.push(current);
+  return [
+    { value: 'none', label: 'No reminder' },
+    ...values.sort((a, b) => a - b).map((m) => ({ value: String(m), label: reminderLabel(m) })),
+  ];
+};
+
+function emptyEvent(date: Date, reminderMinutes: number | null): CalendarEventInput {
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 9);
   return {
     title: '',
@@ -84,6 +101,7 @@ function emptyEvent(date: Date): CalendarEventInput {
     endsAt: new Date(start.getTime() + 3_600_000).toISOString(),
     allDay: false,
     recurrence: null,
+    reminderMinutes,
   };
 }
 
@@ -112,7 +130,8 @@ function EventEditor({
   initialDate: Date;
   onClose: () => void;
 }) {
-  const initial = event ?? emptyEvent(initialDate);
+  const defaultReminder = usePrefs().notifications.defaultReminderMinutes;
+  const initial = event ?? emptyEvent(initialDate, defaultReminder);
   const [form, setForm] = useState<CalendarEventInput>(initial);
   const create = useCreateCalendarEvent();
   const update = useUpdateCalendarEvent();
@@ -143,8 +162,8 @@ function EventEditor({
   };
 
   useEffect(() => {
-    if (opened) setForm(event ?? emptyEvent(initialDate));
-  }, [opened, event, initialDate]);
+    if (opened) setForm(event ?? emptyEvent(initialDate, defaultReminder));
+  }, [opened, event, initialDate, defaultReminder]);
 
   const dateValue = (iso: string) =>
     form.allDay ? iso.slice(0, 10) : localDateTime(new Date(iso));
@@ -260,6 +279,15 @@ function EventEditor({
             }
           />
         )}
+        <Select
+          label="Reminder"
+          data={reminderOptions(form.reminderMinutes)}
+          value={form.reminderMinutes === null ? 'none' : String(form.reminderMinutes)}
+          allowDeselect={false}
+          onChange={(value) =>
+            setForm({ ...form, reminderMinutes: !value || value === 'none' ? null : Number(value) })
+          }
+        />
         <TextInput
           label="Location"
           value={form.location ?? ''}
@@ -521,6 +549,13 @@ export function CalendarPage() {
                         </Text>
                         {event.recurrence ? (
                           <IconRepeat size={12} color="var(--mantine-color-dimmed)" />
+                        ) : null}
+                        {event.reminderMinutes !== null ? (
+                          <IconBell
+                            size={12}
+                            color="var(--mantine-color-dimmed)"
+                            aria-label={reminderLabel(event.reminderMinutes)}
+                          />
                         ) : null}
                       </Group>
                       <Text fw={600}>{event.title}</Text>
