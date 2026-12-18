@@ -7,3 +7,4 @@ export * from './mail.js';
 export * from './mobile.js';
 export * from './spam.js';
 export * from './prefs.js';
+export * from './sounds.js';

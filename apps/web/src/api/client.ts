@@ -20,9 +20,10 @@ export class ApiError extends Error {
 async function readError(res: Response, fallback: string): Promise<never> {
   const contentType = res.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
-    const payload = (await res.json().catch(() => null)) as
-      | { message?: unknown; error?: unknown }
-      | null;
+    const payload = (await res.json().catch(() => null)) as {
+      message?: unknown;
+      error?: unknown;
+    } | null;
     const message =
       typeof payload?.message === 'string'
         ? payload.message

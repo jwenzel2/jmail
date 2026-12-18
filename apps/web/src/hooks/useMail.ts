@@ -8,20 +8,37 @@ import type {
 } from '@jmail/shared';
 import { notifications } from '@mantine/notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import * as mail from '../api/mail';
 
-/** Opens a Server-Sent Events connection and invalidates message/folder caches on new mail. */
-export function useMailEvents() {
+/**
+ * Opens a Server-Sent Events connection (one per app instance, mounted in the
+ * layout so it runs on every page), invalidates message/folder caches when
+ * the Inbox changes, and calls `onNewMail` when messages arrived.
+ */
+export function useMailEvents(onNewMail?: (count: number) => void) {
   const qc = useQueryClient();
+  // Read the latest callback without reopening the stream when it changes.
+  const onNewMailRef = useRef(onNewMail);
+  useEffect(() => {
+    onNewMailRef.current = onNewMail;
+  }, [onNewMail]);
+
   useEffect(() => {
     const es = new EventSource('/api/mail/events', { withCredentials: true });
     es.addEventListener('message', (event: MessageEvent<string>) => {
       try {
-        const data = JSON.parse(event.data) as { type: string; folder?: string };
+        const data = JSON.parse(event.data) as {
+          type: string;
+          folder?: string;
+          newCount?: number;
+        };
         if (data.type === 'mail') {
           void qc.invalidateQueries({ queryKey: ['messages', data.folder ?? 'INBOX'] });
           void qc.invalidateQueries({ queryKey: ['folders'] });
+          if (typeof data.newCount === 'number' && data.newCount > 0) {
+            onNewMailRef.current?.(data.newCount);
+          }
         }
       } catch {
         /* ignore malformed events */

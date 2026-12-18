@@ -18,13 +18,16 @@ import {
   IconSettings,
   IconShieldCog,
 } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { CurrentUser } from '@jmail/shared';
 import { emptyFolder } from '../api/mail';
 import { useBranding } from '../hooks/useBranding';
+import { useMailEvents } from '../hooks/useMail';
 import { usePrefs } from '../hooks/usePrefs';
 import { useLogout } from '../hooks/useSession';
+import { playSound } from '../utils/sounds';
+import { isTabLeader, startTabLeaderElection } from '../utils/tabLeader';
 import { PrefsEffects } from './PrefsEffects';
 
 function NavButton({ to, icon, label }: { to: string; icon: ReactNode; label: string }) {
@@ -57,6 +60,15 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
       .catch(() => undefined)
       .finally(logoutNow);
   };
+  useEffect(startTabLeaderElection, []);
+  const newMailSound = prefs.notifications.newMail;
+  const onNewMail = useCallback(() => {
+    if (newMailSound.enabled && isTabLeader()) {
+      void playSound(newMailSound.soundId, newMailSound.volume);
+    }
+  }, [newMailSound.enabled, newMailSound.soundId, newMailSound.volume]);
+  useMailEvents(onNewMail);
+
   const initials = (user.displayName ?? user.email).slice(0, 2).toUpperCase();
 
   const navItems: { to: string; icon: ReactNode; label: string }[] = [
@@ -84,12 +96,7 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
               </Menu.Target>
               <Menu.Dropdown>
                 {navItems.map((item) => (
-                  <Menu.Item
-                    key={item.to}
-                    component={Link}
-                    to={item.to}
-                    leftSection={item.icon}
-                  >
+                  <Menu.Item key={item.to} component={Link} to={item.to} leftSection={item.icon}>
                     {item.label}
                   </Menu.Item>
                 ))}

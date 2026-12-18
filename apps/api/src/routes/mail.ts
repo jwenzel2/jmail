@@ -228,10 +228,10 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
 
     let stopIdle: (() => void) = () => {};
     try {
-      stopIdle = await startIdleWatch(sid, email, 'INBOX', () => {
+      stopIdle = await startIdleWatch(sid, email, 'INBOX', (added) => {
         // Bust the server-side cache so the next client fetch sees fresh data.
         invalidateFolderCache(sid, email);
-        send({ type: 'mail', folder: 'INBOX' });
+        send({ type: 'mail', folder: 'INBOX', newCount: added });
       });
     } catch { /* IDLE unavailable; SSE still provides heartbeats */ }
 

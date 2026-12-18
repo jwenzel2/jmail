@@ -34,7 +34,15 @@ interface IdleEntry {
   stop: () => void;
 }
 
-const idlePool = new Map<string, IdleEntry>();
+// IDLE watchers per session. Each open browser tab holds its own SSE stream
+// and therefore its own watcher, so a second tab must not close the first
+// one's connection. Capped per session so tabs can't exhaust server slots.
+const idlePool = new Map<string, Set<IdleEntry>>();
+const MAX_IDLE_WATCHERS_PER_SESSION = 3;
+
+function stopIdleWatchers(sid: string): void {
+  for (const entry of [...(idlePool.get(sid) ?? [])]) entry.stop();
+}
 
 // In-flight connection promises, keyed per pool then per session. A cold page
 // load fires several IMAP-backed requests at once (folders + messages, plus
@@ -171,17 +179,22 @@ export function withSearchImap<T>(
 
 /**
  * Starts a dedicated IMAP IDLE watch on a folder for a session.
- * Calls onExists whenever the server reports new messages (EXISTS response).
+ * Calls onChange whenever the folder's message count changes, with the number
+ * of messages added — 0 when it shrank (expunge, move out), which still
+ * matters for refreshing listings but is not new mail.
  * Returns a stop function; calling it closes the IDLE connection.
  */
 export async function startIdleWatch(
   sid: string,
   email: string,
   folder: string,
-  onExists: () => void,
+  onChange: (added: number) => void,
 ): Promise<() => void> {
-  // Replace any existing idle watcher for this session.
-  idlePool.get(sid)?.stop();
+  // Make room by closing this session's oldest watcher (sets keep insertion order).
+  const existing = idlePool.get(sid);
+  if (existing && existing.size >= MAX_IDLE_WATCHERS_PER_SESSION) {
+    existing.values().next().value?.stop();
+  }
 
   if (!imapConfigured()) return () => {};
 
@@ -202,17 +215,27 @@ export async function startIdleWatch(
 
   let stopped = false;
 
-  const stop = () => {
-    stopped = true;
-    idlePool.delete(sid);
-    try { client.close(); } catch { /* ignore */ }
+  const entry: IdleEntry = {
+    client,
+    stop: () => {
+      stopped = true;
+      const watchers = idlePool.get(sid);
+      watchers?.delete(entry);
+      if (watchers?.size === 0) idlePool.delete(sid);
+      try { client.close(); } catch { /* ignore */ }
+    },
   };
+  const stop = entry.stop;
 
-  idlePool.set(sid, { client, stop });
+  const watchers = idlePool.get(sid) ?? new Set<IdleEntry>();
+  watchers.add(entry);
+  idlePool.set(sid, watchers);
 
   void (async () => {
     try {
-      const handler = () => { if (!stopped) onExists(); };
+      const handler = ({ count, prevCount }: { count: number; prevCount: number }) => {
+        if (!stopped) onChange(Math.max(0, count - prevCount));
+      };
       client.on('exists', handler);
 
       // Select the target folder. The IMAP server keeps the mailbox selected
@@ -235,7 +258,7 @@ export async function startIdleWatch(
 
 /** Closes both IMAP connections for a session (e.g. on logout). */
 export async function closeImap(sid: string): Promise<void> {
-  idlePool.get(sid)?.stop();
+  stopIdleWatchers(sid);
   for (const poolMap of [pool, searchPool]) {
     const entry = poolMap.get(sid);
     if (!entry) continue;

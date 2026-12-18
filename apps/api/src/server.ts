@@ -15,6 +15,7 @@ import { healthRoutes } from './routes/health.js';
 import { mailRoutes } from './routes/mail.js';
 import { mobileRoutes } from './routes/mobile.js';
 import { prefsRoutes } from './routes/prefs.js';
+import { soundRoutes } from './routes/sounds.js';
 import { OAuthReauthenticationRequiredError } from './services/tokens.js';
 
 export async function buildServer(): Promise<FastifyInstance> {
@@ -72,6 +73,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await app.register(mailRoutes);
   await app.register(mobileRoutes);
   await app.register(prefsRoutes);
+  await app.register(soundRoutes);
   await app.register(adminRoutes);
 
   return app;
