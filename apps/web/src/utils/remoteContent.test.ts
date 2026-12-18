@@ -16,9 +16,7 @@ describe('hasRemoteContent', () => {
     expect(
       hasRemoteContent('<td style="background:url(&quot;https://t.example/bg.png&quot;)">'),
     ).toBe(true);
-    expect(hasRemoteContent('<div style="background-image: url(https://t.example/a)">')).toBe(
-      true,
-    );
+    expect(hasRemoteContent('<div style="background-image: url(https://t.example/a)">')).toBe(true);
   });
 
   it('detects background and srcset attributes', () => {

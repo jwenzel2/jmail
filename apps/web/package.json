@@ -12,15 +12,18 @@
   },
   "dependencies": {
     "@jmail/shared": "workspace:*",
+    "@mantine/charts": "^9.9.1",
     "@mantine/core": "^9.9.1",
     "@mantine/hooks": "^9.9.1",
+    "@mantine/modals": "^9.9.1",
     "@mantine/notifications": "^9.9.1",
     "@tabler/icons-react": "^3.58.0",
     "@tanstack/react-query": "^5.108.7",
     "dompurify": "^3.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

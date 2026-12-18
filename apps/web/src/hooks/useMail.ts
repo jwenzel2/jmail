@@ -23,7 +23,9 @@ export function useMailEvents() {
           void qc.invalidateQueries({ queryKey: ['messages', data.folder ?? 'INBOX'] });
           void qc.invalidateQueries({ queryKey: ['folders'] });
         }
-      } catch { /* ignore malformed events */ }
+      } catch {
+        /* ignore malformed events */
+      }
     });
     return () => es.close();
   }, [qc]);
@@ -72,11 +74,11 @@ export function useSearch(
   });
 }
 
-export function useMessage(folder: string | null, uid: number | null) {
+export function useMessage(folder: string | null, uid: number | null, peek = false) {
   const qc = useQueryClient();
   const query = useQuery({
     queryKey: ['message', folder, uid],
-    queryFn: () => mail.getMessage(folder as string, uid as number),
+    queryFn: () => mail.getMessage(folder as string, uid as number, peek),
     enabled: folder !== null && uid !== null,
   });
 

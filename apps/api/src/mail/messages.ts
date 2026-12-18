@@ -530,12 +530,16 @@ export async function listMessages(
   });
 }
 
-/** Fetches and parses a single message; marks it \Seen. */
+/**
+ * Fetches and parses a single message. Marks it \Seen unless `peek` is set
+ * (the body is always fetched with BODY.PEEK, so peeking leaves flags alone).
+ */
 export async function getMessage(
   sid: string,
   email: string,
   folder: string,
   uid: number,
+  { peek = false }: { peek?: boolean } = {},
 ): Promise<MessageDetail | null> {
   return withImap(sid, email, async (client) => {
     const lock = await client.getMailboxLock(folder);
@@ -556,7 +560,8 @@ export async function getMessage(
 
       const parsed = await simpleParser(msg.source);
 
-      if (!msg.flags?.has('\\Seen')) {
+      const wasSeen = msg.flags?.has('\\Seen') ?? false;
+      if (!wasSeen && !peek) {
         try {
           await client.messageFlagsAdd(`${uid}`, ['\\Seen'], { uid: true });
           markCachedMessageSeen(sid, email, folder, uid);
@@ -584,7 +589,7 @@ export async function getMessage(
         bcc: mapAddrs(env?.bcc),
         replyTo: mapAddrs(env?.replyTo),
         date: date.toISOString(),
-        seen: true,
+        seen: wasSeen || !peek,
         flagged: msg.flags?.has('\\Flagged') ?? false,
         html,
         text: parsed.text ?? null,
@@ -790,6 +795,33 @@ export async function applyAction(
     ? await learnSources(learnKind, sources, email)
     : { learned: 0, failed: 0 };
   return { ok: true, ...counts, rspamdConfigured: learnEnabled };
+}
+
+/**
+ * Permanently deletes every message in the Trash or Junk folder (resolved by
+ * role, so a client can never empty an arbitrary folder). Returns the number
+ * of messages removed, or null when the account has no such folder.
+ */
+export async function emptyFolderByRole(
+  sid: string,
+  email: string,
+  role: 'trash' | 'junk',
+): Promise<number | null> {
+  const folder = await getFolderByRole(sid, email, role);
+  if (!folder) return null;
+  let removed = 0;
+  await withImap(sid, email, async (client) => {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      const mailbox = client.mailbox;
+      removed = mailbox && typeof mailbox === 'object' ? mailbox.exists : 0;
+      if (removed > 0) await client.messageDelete('1:*');
+    } finally {
+      lock.release();
+    }
+  });
+  invalidateFolderCache(sid, email);
+  return removed;
 }
 
 /** Searches messages by subject, sender, and recipient. */

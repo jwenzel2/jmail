@@ -4,52 +4,51 @@ import type {
   MessageDetail,
   MessageListFilter,
   MessageListSort,
+  UserPrefs,
 } from '@jmail/shared';
+import { modals } from '@mantine/modals';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as mailApi from '../api/mail';
 import { EMPTY_DRAFT, type ComposeDraft } from '../components/ComposeModal';
 import type { RowAction } from '../components/MessageList';
-import { formatAddressFull, formatFullDate } from '../utils/format';
+import { newMessageBody, respondBody } from '../utils/compose';
+import { formatAddressFull, formatFullDate, type DateDisplayPrefs } from '../utils/format';
 import { openMessagePopup } from '../utils/windows';
-import {
-  useFolders,
-  useMailEvents,
-  useMessage,
-  useMessageAction,
-  useMessages,
-  useSearch,
-} from './useMail';
-import { useMailPageSize } from './useMailSettings';
+import { useFolders, useMessage, useMessageAction, useMessages, useSearch } from './useMail';
+import { usePrefs, usePrefsLoaded } from './usePrefs';
 
-function quote(m: MessageDetail): string {
-  const intro = `On ${formatFullDate(m.date)}, ${m.from.map(formatAddressFull).join(', ')} wrote:`;
+function quote(m: MessageDetail, dates: DateDisplayPrefs): string {
+  const intro = `On ${formatFullDate(m.date, dates)}, ${m.from.map(formatAddressFull).join(', ')} wrote:`;
   const quoted = (m.text ?? '')
     .split('\n')
     .map((l) => `> ${l}`)
     .join('\n');
-  return `\n\n${intro}\n${quoted}`;
+  return `${intro}\n${quoted}`;
 }
 
-function replyDraft(m: MessageDetail): ComposeDraft {
+function replyDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
   return {
     to: m.replyTo.length
       ? m.replyTo.map((a) => a.address).join(', ')
       : m.from.map((a) => a.address).join(', '),
     cc: '',
     subject: m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`,
-    body: quote(m),
+    body: respondBody(quote(m, prefs.appearance), prefs.compose),
     inReplyToUid: m.uid,
     inReplyToFolder: m.folder,
   };
 }
 
-function forwardDraft(m: MessageDetail): ComposeDraft {
+function forwardDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
   return {
     ...EMPTY_DRAFT,
     subject: m.subject.startsWith('Fwd:') ? m.subject : `Fwd: ${m.subject}`,
-    body: `\n\n---------- Forwarded message ----------${quote(m)}`,
+    body: respondBody(
+      `---------- Forwarded message ----------\n${quote(m, prefs.appearance)}`,
+      prefs.compose,
+    ),
   };
 }
 
@@ -59,6 +58,8 @@ function forwardDraft(m: MessageDetail): ComposeDraft {
  * the desktop and mobile mailbox shells so both behave identically.
  */
 export function useMailbox() {
+  const prefs = usePrefs();
+  const prefsLoaded = usePrefsLoaded();
   const [params, setParams] = useSearchParams();
   const [folder, setFolder] = useState('INBOX');
   const [selectedUid, setSelectedUid] = useState<number | null>(null);
@@ -78,15 +79,43 @@ export function useMailbox() {
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [allMatching, setAllMatching] = useState(false);
 
-  const [pageSize] = useMailPageSize();
+  const pageSize = prefs.mailbox.pageSize;
   const qc = useQueryClient();
-  useMailEvents();
   const folders = useFolders();
   const browse = useMessages(folder, page, pageSize, filter, sort);
   const searching = useSearch(folder, search, page, pageSize, filter, sort);
   const active = search.trim() ? searching : browse;
-  const message = useMessage(selectedUid !== null ? folder : null, selectedUid);
+  // With a mark-as-read delay (or "never"), fetch without setting \Seen and
+  // mark it read from the timer below instead.
+  const markReadDelay = prefs.reading.markReadDelaySec;
+  const message = useMessage(
+    selectedUid !== null ? folder : null,
+    selectedUid,
+    markReadDelay !== 0,
+  );
   const action = useMessageAction();
+
+  // Apply the saved default sort once the stored prefs arrive.
+  const appliedDefaultSort = useRef(false);
+  useEffect(() => {
+    if (!prefsLoaded || appliedDefaultSort.current) return;
+    appliedDefaultSort.current = true;
+    setSort(prefs.mailbox.defaultSort);
+  }, [prefsLoaded, prefs.mailbox.defaultSort]);
+
+  // Delayed mark-as-read: only if the same message is still open when it fires.
+  const { mutate: mutateAction } = action;
+  const shown = message.data;
+  useEffect(() => {
+    if (!shown || shown.seen || markReadDelay <= 0) return;
+    const timer = window.setTimeout(() => {
+      mutateAction({ folder: shown.folder, uids: [shown.uid], action: 'markSeen' });
+      qc.setQueryData<MessageDetail>(['message', shown.folder, shown.uid], (m) =>
+        m ? { ...m, seen: true } : m,
+      );
+    }, markReadDelay * 1000);
+    return () => window.clearTimeout(timer);
+  }, [shown, markReadDelay, mutateAction, qc]);
 
   const messages = useMemo(() => active.data?.messages ?? [], [active.data?.messages]);
   const total = active.data?.total ?? 0;
@@ -95,9 +124,12 @@ export function useMailbox() {
   useEffect(() => {
     const recipient = params.get('compose');
     if (!recipient) return;
-    setCompose({ opened: true, draft: { ...EMPTY_DRAFT, to: recipient } });
+    setCompose({
+      opened: true,
+      draft: { ...EMPTY_DRAFT, to: recipient, body: newMessageBody(prefs.compose) },
+    });
     setParams({}, { replace: true });
-  }, [params, setParams]);
+  }, [params, setParams, prefs.compose]);
 
   // Refresh unread counts after a message is opened (server marks it \Seen).
   useEffect(() => {
@@ -157,20 +189,44 @@ export function useMailbox() {
 
   const openCompose = (draft: ComposeDraft) => setCompose({ opened: true, draft });
   const closeCompose = () => setCompose((c) => ({ ...c, opened: false }));
-  const openReply = (m: MessageDetail) => openCompose(replyDraft(m));
-  const openForward = (m: MessageDetail) => openCompose(forwardDraft(m));
+  const openNewCompose = () => openCompose({ ...EMPTY_DRAFT, body: newMessageBody(prefs.compose) });
+  const openReply = (m: MessageDetail) => openCompose(replyDraft(m, prefs));
+  const openForward = (m: MessageDetail) => openCompose(forwardDraft(m, prefs));
+
+  /** Runs `run` now, or after confirmation when "Confirm before deleting" is on. */
+  const confirmDelete = (count: number, run: () => void) => {
+    if (!prefs.mailbox.confirmDelete) {
+      run();
+      return;
+    }
+    modals.openConfirmModal({
+      title: count === 1 ? 'Delete message?' : `Delete ${count} messages?`,
+      children:
+        currentFolderRole === 'trash'
+          ? `${count === 1 ? 'It' : 'They'} will be deleted permanently.`
+          : `${count === 1 ? 'It' : 'They'} will be moved to Trash.`,
+      labels: { confirm: 'Delete', cancel: 'Cancel' },
+      confirmProps: { color: 'red' },
+      onConfirm: run,
+    });
+  };
   const openMessageWindow = (uid: number) =>
     openMessagePopup(mailApi.messageWindowUrl(folder, uid));
 
   const onRowAction = (uid: number, act: RowAction) => {
-    action.mutate({ folder, uids: [uid], action: act });
-    if (act === 'delete' && selectedUid === uid) setSelectedUid(null);
+    const run = () => {
+      action.mutate({ folder, uids: [uid], action: act });
+      if (act === 'delete' && selectedUid === uid) setSelectedUid(null);
+    };
+    if (act === 'delete') confirmDelete(1, run);
+    else run();
   };
 
-  const onDelete = (m: MessageDetail) => {
-    action.mutate({ folder: m.folder, uids: [m.uid], action: 'delete' });
-    setSelectedUid(null);
-  };
+  const onDelete = (m: MessageDetail) =>
+    confirmDelete(1, () => {
+      action.mutate({ folder: m.folder, uids: [m.uid], action: 'delete' });
+      setSelectedUid(null);
+    });
 
   const onMarkSpam = (m: MessageDetail) => {
     action.mutate({ folder: m.folder, uids: [m.uid], action: 'markSpam' });
@@ -237,7 +293,7 @@ export function useMailbox() {
   };
 
   const bulkMove = (targetFolder: string) => runBulk('move', targetFolder);
-  const bulkDelete = () => runBulk('delete');
+  const bulkDelete = () => confirmDelete(selected.size, () => runBulk('delete'));
   const bulkMarkSpam = () => runBulk('markSpam');
   const bulkNotSpam = () => runBulk('notSpam');
 
@@ -290,6 +346,7 @@ export function useMailbox() {
     // compose
     compose,
     openCompose,
+    openNewCompose,
     closeCompose,
     openReply,
     openForward,

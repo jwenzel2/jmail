@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import type Mail from 'nodemailer/lib/mailer/index.js';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { config } from '../config.js';
+import { getPrefs } from '../repositories/prefs.js';
 import { getValidAccessToken } from '../services/tokens.js';
 import { getFolderByRole } from './folders.js';
 import { invalidateFolderCache } from './messages.js';
@@ -49,8 +50,13 @@ export async function sendMessage(
     }
   }
 
+  // Display name: the user's own setting, else the name from the identity
+  // provider. Nodemailer encodes and quotes it, so any characters are safe.
+  const prefs = await getPrefs(user.id).catch(() => null);
+  const fromName = prefs?.compose.displayName || user.displayName || '';
+
   const mailOptions: Mail.Options = {
-    from: user.email,
+    from: fromName ? { name: fromName, address: user.email } : user.email,
     to: msg.to,
     cc: msg.cc,
     bcc: msg.bcc,

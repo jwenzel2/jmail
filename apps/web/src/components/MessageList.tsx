@@ -36,7 +36,8 @@ import {
 } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { formatAddressList, formatListDate } from '../utils/format';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { formatAddressList } from '../utils/format';
 
 /** Quick actions surfaced on row hover. */
 export type RowAction = 'flag' | 'unflag' | 'markUnseen' | 'delete';
@@ -227,6 +228,7 @@ function Row({
   onAction: (uid: number, action: RowAction) => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const formatDate = useDateFormat();
   const unread = !msg.seen;
   // The checkbox stays visible once anything is hovered or this row is checked,
   // otherwise it gives way to the unread dot to keep the list dense.
@@ -312,7 +314,7 @@ function Row({
                 ) : null}
                 {msg.hasAttachments ? <IconPaperclip size={12} /> : null}
                 <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  {formatListDate(msg.date)}
+                  {formatDate.list(msg.date)}
                 </Text>
               </Group>
             )}

@@ -13,6 +13,7 @@ import { startIdleWatch } from '../mail/imapPool.js';
 import {
   applyAction,
   downloadMessageSource,
+  emptyFolderByRole,
   getMessage,
   invalidateFolderCache,
   listMessages,
@@ -30,6 +31,8 @@ const listQuerySchema = z.object({
   filter: messageListFilterSchema.default('all'),
   sort: messageListSortSchema.default('dateDesc'),
 });
+
+const emptyFolderSchema = z.object({ role: z.enum(['trash', 'junk']) });
 
 const messageParamsSchema = z.object({
   folder: z.string().min(1),
@@ -109,7 +112,8 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/mail/message/:folder/:uid', async (req, reply) => {
     const { sid, email } = authed(req);
     const { folder, uid } = messageParamsSchema.parse(req.params);
-    const message = await getMessage(sid, email, decodeURIComponent(folder), uid);
+    const peek = (req.query as { peek?: string } | undefined)?.peek === '1';
+    const message = await getMessage(sid, email, decodeURIComponent(folder), uid, { peek });
     if (!message) return reply.code(404).send({ error: 'not_found' });
     return message;
   });
@@ -162,6 +166,14 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
     const action = messageActionSchema.parse(req.body);
     // markSpam / notSpam return Rspamd learn counts; other actions return null.
     return (await applyAction(sid, email, action)) ?? { ok: true };
+  });
+
+  app.post('/api/mail/folders/empty', async (req, reply) => {
+    const { sid, email } = authed(req);
+    const { role } = emptyFolderSchema.parse(req.body);
+    const removed = await emptyFolderByRole(sid, email, role);
+    if (removed === null) return reply.code(404).send({ error: 'folder_not_found' });
+    return { ok: true, removed };
   });
 
   app.post('/api/mail/send', { bodyLimit: SEND_BODY_LIMIT_BYTES }, async (req, reply) => {

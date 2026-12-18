@@ -32,7 +32,9 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useDateFormat } from '../hooks/useDateFormat';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { usePrefs } from '../hooks/usePrefs';
 import { calendarExportUrl, eventExportUrl } from '../api/calendar';
 import {
   useCalendarEvents,
@@ -55,9 +57,12 @@ const RECURRENCE_OPTIONS: { value: RecurrenceFrequency | 'none'; label: string }
 ];
 
 const recurrenceLabel = (freq: RecurrenceFrequency): string =>
-  ({ daily: 'Repeats daily', weekly: 'Repeats weekly', monthly: 'Repeats monthly', yearly: 'Repeats yearly' })[
-    freq
-  ];
+  ({
+    daily: 'Repeats daily',
+    weekly: 'Repeats weekly',
+    monthly: 'Repeats monthly',
+    yearly: 'Repeats yearly',
+  })[freq];
 
 const pad = (value: number) => String(value).padStart(2, '0');
 const localDate = (date: Date) =>
@@ -91,11 +96,9 @@ function eventOccursOn(event: CalendarEvent, day: Date): boolean {
   return Date.parse(event.startsAt) < start + DAY_MS && Date.parse(event.endsAt) > start;
 }
 
-function eventTime(event: CalendarEvent): string {
+function eventTime(event: CalendarEvent, formatTime: (d: Date) => string): string {
   if (event.allDay) return 'All day';
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(
-    new Date(event.startsAt),
-  );
+  return formatTime(new Date(event.startsAt));
 }
 
 function EventEditor({
@@ -129,7 +132,10 @@ function EventEditor({
     }
     stopRecurrence.mutate(event.id, {
       onSuccess: () => {
-        notifications.show({ color: 'green', message: 'Repetition stopped from this event onward.' });
+        notifications.show({
+          color: 'green',
+          message: 'Repetition stopped from this event onward.',
+        });
         onClose();
       },
       onError: () => notifications.show({ color: 'red', message: 'Could not update recurrence.' }),
@@ -300,6 +306,12 @@ function EventEditor({
 
 export function CalendarPage() {
   const isMobile = useIsMobile();
+  const weekStart = usePrefs().appearance.weekStart;
+  const { time: formatTime } = useDateFormat();
+  const weekdays = useMemo(
+    () => [...WEEKDAYS.slice(weekStart), ...WEEKDAYS.slice(0, weekStart)],
+    [weekStart],
+  );
   const [month, setMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   );
@@ -308,7 +320,7 @@ export function CalendarPage() {
     opened: false,
     event: null,
   });
-  const gridStart = addDays(month, -month.getDay());
+  const gridStart = addDays(month, -((month.getDay() - weekStart + 7) % 7));
   const days = useMemo(
     () => Array.from({ length: 42 }, (_, index) => addDays(gridStart, index)),
     [gridStart.getTime()],
@@ -399,7 +411,7 @@ export function CalendarPage() {
         <Flex direction={isMobile ? 'column' : 'row'} align="stretch" gap="md">
           <Card withBorder p={0} style={{ flex: 1, minWidth: 0 }}>
             <SimpleGrid cols={7} spacing={0}>
-              {WEEKDAYS.map((day) => (
+              {weekdays.map((day) => (
                 <Text key={day} ta="center" py={6} size="xs" fw={600} c="dimmed">
                   {/* On phones a single letter keeps the 7 columns from crowding. */}
                   {isMobile ? day.charAt(0) : day}
@@ -461,7 +473,7 @@ export function CalendarPage() {
                             px={4}
                             bg="var(--mantine-primary-color-light)"
                           >
-                            {eventTime(event)} · {event.title}
+                            {eventTime(event, formatTime)} · {event.title}
                           </Text>
                         ))}
                         {dayHits.length > 3 ? (
@@ -505,7 +517,7 @@ export function CalendarPage() {
                     <Card withBorder p="sm">
                       <Group gap={6} wrap="nowrap">
                         <Text size="xs" c="dimmed">
-                          {eventTime(event)}
+                          {eventTime(event, formatTime)}
                         </Text>
                         {event.recurrence ? (
                           <IconRepeat size={12} color="var(--mantine-color-dimmed)" />

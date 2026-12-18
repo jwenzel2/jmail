@@ -21,8 +21,11 @@ import {
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { CurrentUser } from '@jmail/shared';
+import { emptyFolder } from '../api/mail';
 import { useBranding } from '../hooks/useBranding';
+import { usePrefs } from '../hooks/usePrefs';
 import { useLogout } from '../hooks/useSession';
+import { PrefsEffects } from './PrefsEffects';
 
 function NavButton({ to, icon, label }: { to: string; icon: ReactNode; label: string }) {
   const { pathname } = useLocation();
@@ -42,7 +45,18 @@ function NavButton({ to, icon, label }: { to: string; icon: ReactNode; label: st
 
 export function AppLayout({ user, children }: { user: CurrentUser; children: ReactNode }) {
   const branding = useBranding();
-  const logout = useLogout();
+  const logoutNow = useLogout();
+  const prefs = usePrefs();
+  const logout = () => {
+    if (!prefs.mailbox.emptyTrashOnLogout) {
+      logoutNow();
+      return;
+    }
+    // Best effort: a failure to empty Trash must never block signing out.
+    void emptyFolder('trash')
+      .catch(() => undefined)
+      .finally(logoutNow);
+  };
   const initials = (user.displayName ?? user.email).slice(0, 2).toUpperCase();
 
   const navItems: { to: string; icon: ReactNode; label: string }[] = [
@@ -57,6 +71,7 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
 
   return (
     <AppShell header={{ height: 56 }} padding={0}>
+      <PrefsEffects />
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="lg" wrap="nowrap">

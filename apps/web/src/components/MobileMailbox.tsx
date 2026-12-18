@@ -11,7 +11,7 @@ import {
 } from '@mantine/core';
 import { IconArrowLeft, IconMenu2, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
-import { ComposeModal, EMPTY_DRAFT } from './ComposeModal';
+import { ComposeModal } from './ComposeModal';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
@@ -105,7 +105,7 @@ export function MobileMailbox() {
             <ActionIcon
               variant="filled"
               aria-label="Compose"
-              onClick={() => mb.openCompose(EMPTY_DRAFT)}
+              onClick={() => mb.openNewCompose()}
             >
               <IconPencil size={18} />
             </ActionIcon>

@@ -30,7 +30,9 @@ import {
 } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { attachmentUrl, messageSourceUrl, messageWindowUrl } from '../api/mail';
-import { formatAddressFull, formatBytes, formatFullDate } from '../utils/format';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { usePrefs } from '../hooks/usePrefs';
+import { formatAddressFull, formatBytes } from '../utils/format';
 import { hasRemoteContent } from '../utils/remoteContent';
 import { openMessagePopup } from '../utils/windows';
 
@@ -59,13 +61,15 @@ export function MessageView({
   onNotSpam: (m: MessageDetail) => void;
   standalone?: boolean;
 }) {
-  const [showImages, setShowImages] = useState(false);
+  const formatDate = useDateFormat();
+  const alwaysLoadImages = usePrefs().reading.remoteImages === 'always';
+  const [showImages, setShowImages] = useState(alwaysLoadImages);
   const [showHeaders, setShowHeaders] = useState(false);
   // "Load images" applies to one message only. Callers key this component by
   // message, but reset here too so a reused instance never carries it over.
   useEffect(() => {
-    setShowImages(false);
-  }, [message.folder, message.uid]);
+    setShowImages(alwaysLoadImages);
+  }, [message.folder, message.uid, alwaysLoadImages]);
   const hasRemote = useMemo(() => hasRemoteContent(message.html), [message.html]);
   const visibleAttachments = message.attachments.filter((a) => !a.inline || a.filename);
 
@@ -151,7 +155,7 @@ export function MessageView({
             {message.from.map(formatAddressFull).join(', ')}
           </Text>
           <Text size="xs" c="dimmed">
-            {formatFullDate(message.date)}
+            {formatDate.full(message.date)}
           </Text>
         </Group>
         <Text size="xs" c="dimmed">

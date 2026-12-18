@@ -1,12 +1,23 @@
-import { Box, Button, Center, Flex, Group, Loader, Text, TextInput } from '@mantine/core';
-import { IconPencil, IconSearch } from '@tabler/icons-react';
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Center,
+  Flex,
+  Group,
+  Loader,
+  Text,
+  TextInput,
+} from '@mantine/core';
+import { IconArrowLeft, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
-import { ComposeModal, EMPTY_DRAFT } from './ComposeModal';
+import { ComposeModal } from './ComposeModal';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
 import { messageWindowUrl } from '../api/mail';
 import { useMailbox } from '../hooks/useMailbox';
+import { usePrefs } from '../hooks/usePrefs';
 import { openMessagePopup } from '../utils/windows';
 
 export function Mailbox() {
@@ -14,6 +25,11 @@ export function Mailbox() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { folder, messages, selectedUid, setSelectedUid, compose } = mb;
+  // With the reading pane off, the list takes the full width and opening a
+  // message replaces it with the reader (Back / Escape returns to the list).
+  const paneOff = usePrefs().reading.readingPane === 'off';
+  const showList = !paneOff || selectedUid === null;
+  const showReader = !paneOff || selectedUid !== null;
 
   // Keyboard-first navigation: j/k (or arrows) move the selection, Enter/o
   // opens the message in a window, c composes, and / focuses search.
@@ -28,6 +44,12 @@ export function Mailbox() {
 
       const idx = messages.findIndex((m) => m.uid === selectedUid);
       switch (e.key) {
+        case 'Escape':
+          if (paneOff && selectedUid !== null) {
+            e.preventDefault();
+            setSelectedUid(null);
+          }
+          break;
         case 'j':
         case 'ArrowDown': {
           e.preventDefault();
@@ -51,7 +73,7 @@ export function Mailbox() {
           break;
         case 'c':
           e.preventDefault();
-          mb.openCompose(EMPTY_DRAFT);
+          mb.openNewCompose();
           break;
         case '/':
           e.preventDefault();
@@ -61,7 +83,7 @@ export function Mailbox() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [messages, selectedUid, compose.opened, folder, setSelectedUid, mb]);
+  }, [messages, selectedUid, compose.opened, folder, setSelectedUid, mb, paneOff]);
 
   return (
     <Flex direction="column" h="calc(100vh - 56px)">
@@ -75,7 +97,7 @@ export function Mailbox() {
         <Button
           leftSection={<IconPencil size={16} />}
           size="xs"
-          onClick={() => mb.openCompose(EMPTY_DRAFT)}
+          onClick={() => mb.openNewCompose()}
         >
           Compose
         </Button>
@@ -112,7 +134,15 @@ export function Mailbox() {
           )}
         </Box>
 
-        <Box w={380} style={{ borderRight: '1px solid var(--mantine-color-default-border)' }}>
+        <Box
+          w={paneOff ? undefined : 380}
+          style={{
+            borderRight: '1px solid var(--mantine-color-default-border)',
+            flex: paneOff ? 1 : undefined,
+            minWidth: 0,
+            display: showList ? undefined : 'none',
+          }}
+        >
           <MessageList
             messages={messages}
             total={mb.total}
@@ -147,28 +177,52 @@ export function Mailbox() {
           />
         </Box>
 
-        <Box style={{ flex: 1, minWidth: 0 }}>
-          {mb.message.isLoading ? (
-            <Center h="100%">
-              <Loader />
-            </Center>
-          ) : mb.message.data ? (
-            <MessageView
-              key={`${mb.message.data.folder}:${mb.message.data.uid}`}
-              message={mb.message.data}
-              isJunk={mb.currentFolderRole === 'junk'}
-              onReply={mb.openReply}
-              onForward={mb.openForward}
-              onDelete={mb.onDelete}
-              onMarkSpam={mb.onMarkSpam}
-              onNotSpam={mb.onNotSpam}
-            />
-          ) : (
-            <Center h="100%">
-              <Text c="dimmed">Select a message to read</Text>
-            </Center>
-          )}
-        </Box>
+        {showReader ? (
+          <Flex direction="column" style={{ flex: 1, minWidth: 0 }}>
+            {paneOff ? (
+              <Group
+                gap="xs"
+                px="xs"
+                py={6}
+                wrap="nowrap"
+                style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
+              >
+                <ActionIcon
+                  variant="subtle"
+                  aria-label="Back to list"
+                  onClick={() => setSelectedUid(null)}
+                >
+                  <IconArrowLeft size={20} />
+                </ActionIcon>
+                <Text size="sm" fw={600} truncate>
+                  {folder}
+                </Text>
+              </Group>
+            ) : null}
+            <Box style={{ flex: 1, minHeight: 0 }}>
+              {mb.message.isLoading ? (
+                <Center h="100%">
+                  <Loader />
+                </Center>
+              ) : mb.message.data ? (
+                <MessageView
+                  key={`${mb.message.data.folder}:${mb.message.data.uid}`}
+                  message={mb.message.data}
+                  isJunk={mb.currentFolderRole === 'junk'}
+                  onReply={mb.openReply}
+                  onForward={mb.openForward}
+                  onDelete={mb.onDelete}
+                  onMarkSpam={mb.onMarkSpam}
+                  onNotSpam={mb.onNotSpam}
+                />
+              ) : (
+                <Center h="100%">
+                  <Text c="dimmed">Select a message to read</Text>
+                </Center>
+              )}
+            </Box>
+          </Flex>
+        ) : null}
       </Flex>
 
       <ComposeModal opened={compose.opened} draft={compose.draft} onClose={mb.closeCompose} />

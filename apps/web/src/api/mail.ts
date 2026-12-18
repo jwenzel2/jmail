@@ -25,8 +25,12 @@ export const getMessages = (
     `/api/mail/messages?folder=${enc(folder)}&page=${page}&pageSize=${pageSize}&filter=${filter}&sort=${sort}`,
   );
 
-export const getMessage = (folder: string, uid: number) =>
-  apiGet<MessageDetail>(`/api/mail/message/${enc(folder)}/${uid}`);
+/** `peek` fetches without marking the message read (for a mark-as-read delay). */
+export const getMessage = (folder: string, uid: number, peek = false) =>
+  apiGet<MessageDetail>(`/api/mail/message/${enc(folder)}/${uid}${peek ? '?peek=1' : ''}`);
+
+export const emptyFolder = (role: 'trash' | 'junk') =>
+  apiSend<{ ok: boolean; removed: number }>('POST', '/api/mail/folders/empty', { role });
 
 export const searchMessages = (
   folder: string,

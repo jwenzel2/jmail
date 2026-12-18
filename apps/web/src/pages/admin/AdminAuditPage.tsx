@@ -1,10 +1,11 @@
 import { Badge, Container, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { getAudit } from '../../api/admin';
-import { formatFullDate } from '../../utils/format';
+import { useDateFormat } from '../../hooks/useDateFormat';
 
 export function AdminAuditPage() {
   const { data, isLoading } = useQuery({ queryKey: ['audit'], queryFn: getAudit });
+  const formatDate = useDateFormat();
 
   return (
     <Container py="lg" size="lg">
@@ -25,7 +26,7 @@ export function AdminAuditPage() {
             <Table.Tbody>
               {(data?.entries ?? []).map((e) => (
                 <Table.Tr key={e.id}>
-                  <Table.Td>{formatFullDate(e.createdAt)}</Table.Td>
+                  <Table.Td>{formatDate.full(e.createdAt)}</Table.Td>
                   <Table.Td>{e.userEmail ?? '—'}</Table.Td>
                   <Table.Td>
                     {e.action}

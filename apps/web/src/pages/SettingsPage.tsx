@@ -1,37 +1,344 @@
-import { Card, Container, Select, Stack, Text, Title } from '@mantine/core';
 import {
   MAIL_PAGE_SIZE_OPTIONS,
-  useMailPageSize,
-  type MailPageSize,
-} from '../hooks/useMailSettings';
+  type MessageListSort,
+  type UserPrefs,
+  type UserPrefsPatch,
+} from '@jmail/shared';
+import {
+  Card,
+  Container,
+  SegmentedControl,
+  Select,
+  Stack,
+  Switch,
+  Tabs,
+  Text,
+  TextInput,
+  Textarea,
+  Title,
+} from '@mantine/core';
+import { useDebouncedCallback } from '@mantine/hooks';
+import { IconBell, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NotificationSettings } from '../components/settings/NotificationSettings';
+import { usePrefs, usePrefsLoaded, useUpdatePrefs } from '../hooks/usePrefs';
+import { formatDate, formatTime } from '../utils/format';
 
-const pageSizeOptions = MAIL_PAGE_SIZE_OPTIONS.map((value) => ({
-  value: String(value),
-  label: `${value} messages`,
-}));
+type Appearance = UserPrefs['appearance'];
+
+const SORT_OPTIONS: { value: MessageListSort; label: string }[] = [
+  { value: 'dateDesc', label: 'Newest first' },
+  { value: 'dateAsc', label: 'Oldest first' },
+  { value: 'fromAsc', label: 'Sender (A–Z)' },
+  { value: 'subjectAsc', label: 'Subject (A–Z)' },
+  { value: 'sizeDesc', label: 'Largest first' },
+];
+
+const MARK_READ_OPTIONS = [
+  { value: '0', label: 'Immediately' },
+  { value: '3', label: 'After 3 seconds' },
+  { value: '5', label: 'After 5 seconds' },
+  { value: '10', label: 'After 10 seconds' },
+  { value: '-1', label: 'Never (mark manually)' },
+];
+
+const WEEK_START_OPTIONS = [
+  { value: '0', label: 'Sunday' },
+  { value: '1', label: 'Monday' },
+  { value: '6', label: 'Saturday' },
+];
+
+/** A titled group of settings. */
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card withBorder>
+      <Stack gap="sm">
+        <Text fw={600}>{title}</Text>
+        {children}
+      </Stack>
+    </Card>
+  );
+}
+
+/** Text field that saves after typing pauses (and on blur), not per keystroke. */
+function DebouncedText({
+  value,
+  onSave,
+  multiline = false,
+  ...props
+}: {
+  value: string;
+  onSave: (value: string) => void;
+  multiline?: boolean;
+  label: string;
+  description?: string;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = useDebouncedCallback(onSave, 600);
+  const change = (next: string) => {
+    setDraft(next);
+    save(next);
+  };
+  const flush = () => {
+    if (draft !== value) onSave(draft);
+  };
+  return multiline ? (
+    <Textarea
+      {...props}
+      autosize
+      minRows={4}
+      maxRows={12}
+      value={draft}
+      onChange={(e) => change(e.currentTarget.value)}
+      onBlur={flush}
+    />
+  ) : (
+    <TextInput
+      {...props}
+      value={draft}
+      onChange={(e) => change(e.currentTarget.value)}
+      onBlur={flush}
+    />
+  );
+}
+
+function GeneralSettings({
+  prefs,
+  update,
+}: {
+  prefs: UserPrefs;
+  update: (patch: UserPrefsPatch) => void;
+}) {
+  const a = prefs.appearance;
+  const set = (patch: Partial<Appearance>) => update({ appearance: patch });
+  const sample = new Date(new Date().getFullYear(), 11, 31, 15, 45);
+  return (
+    <Stack>
+      <Section title="Appearance">
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>
+            Theme
+          </Text>
+          <SegmentedControl
+            w="fit-content"
+            value={a.colorScheme}
+            onChange={(v) => set({ colorScheme: v as Appearance['colorScheme'] })}
+            data={[
+              { value: 'light', label: 'Light' },
+              { value: 'dark', label: 'Dark' },
+              { value: 'auto', label: 'System' },
+            ]}
+          />
+        </Stack>
+      </Section>
+      <Section title="Date and time">
+        <Select
+          label="Time format"
+          w={260}
+          allowDeselect={false}
+          value={a.timeFormat}
+          onChange={(v) => v && set({ timeFormat: v as Appearance['timeFormat'] })}
+          data={[
+            { value: 'auto', label: `Browser default (${formatTime(sample)})` },
+            { value: '12h', label: `12-hour (${formatTime(sample, { ...a, timeFormat: '12h' })})` },
+            { value: '24h', label: `24-hour (${formatTime(sample, { ...a, timeFormat: '24h' })})` },
+          ]}
+        />
+        <Select
+          label="Date format"
+          w={260}
+          allowDeselect={false}
+          value={a.dateFormat}
+          onChange={(v) => v && set({ dateFormat: v as Appearance['dateFormat'] })}
+          data={(['locale', 'iso', 'dmy', 'mdy'] as const).map((value) => ({
+            value,
+            label: `${{ locale: 'Browser default', iso: 'ISO', dmy: 'Day/Month/Year', mdy: 'Month/Day/Year' }[value]} (${formatDate(sample, { ...a, dateFormat: value })})`,
+          }))}
+        />
+        <Select
+          label="Week starts on"
+          description="Used by the calendar."
+          w={260}
+          allowDeselect={false}
+          value={String(a.weekStart)}
+          onChange={(v) => v && set({ weekStart: Number(v) as Appearance['weekStart'] })}
+          data={WEEK_START_OPTIONS}
+        />
+      </Section>
+    </Stack>
+  );
+}
+
+function MailSettings({
+  prefs,
+  update,
+}: {
+  prefs: UserPrefs;
+  update: (patch: UserPrefsPatch) => void;
+}) {
+  const { reading, mailbox } = prefs;
+  return (
+    <Stack>
+      <Section title="Reading">
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>
+            Reading pane
+          </Text>
+          <SegmentedControl
+            w="fit-content"
+            value={reading.readingPane}
+            onChange={(v) => update({ reading: { readingPane: v as 'right' | 'off' } })}
+            data={[
+              { value: 'right', label: 'Beside the list' },
+              { value: 'off', label: 'Off (open full width)' },
+            ]}
+          />
+        </Stack>
+        <Select
+          label="Mark messages as read"
+          w={260}
+          allowDeselect={false}
+          value={String(reading.markReadDelaySec)}
+          onChange={(v) => v && update({ reading: { markReadDelaySec: Number(v) } })}
+          data={MARK_READ_OPTIONS}
+        />
+        <Switch
+          label="Load remote images automatically"
+          description="Remote images can reveal to the sender that and when you read a message. When off, you can load them per message."
+          checked={reading.remoteImages === 'always'}
+          onChange={(e) =>
+            update({ reading: { remoteImages: e.currentTarget.checked ? 'always' : 'block' } })
+          }
+        />
+      </Section>
+      <Section title="Mailbox">
+        <Select
+          label="Messages per page"
+          w={260}
+          allowDeselect={false}
+          value={String(mailbox.pageSize)}
+          onChange={(v) => v && update({ mailbox: { pageSize: Number(v) } })}
+          data={MAIL_PAGE_SIZE_OPTIONS.map((n) => ({ value: String(n), label: `${n} messages` }))}
+        />
+        <Select
+          label="Default sort order"
+          w={260}
+          allowDeselect={false}
+          value={mailbox.defaultSort}
+          onChange={(v) => v && update({ mailbox: { defaultSort: v as MessageListSort } })}
+          data={SORT_OPTIONS}
+        />
+        <Switch
+          label="Confirm before deleting messages"
+          checked={mailbox.confirmDelete}
+          onChange={(e) => update({ mailbox: { confirmDelete: e.currentTarget.checked } })}
+        />
+        <Switch
+          label="Empty Trash when signing out"
+          description="Messages in Trash are deleted permanently when you sign out."
+          checked={mailbox.emptyTrashOnLogout}
+          onChange={(e) => update({ mailbox: { emptyTrashOnLogout: e.currentTarget.checked } })}
+        />
+      </Section>
+    </Stack>
+  );
+}
+
+function ComposeSettings({
+  prefs,
+  update,
+}: {
+  prefs: UserPrefs;
+  update: (patch: UserPrefsPatch) => void;
+}) {
+  const c = prefs.compose;
+  return (
+    <Stack>
+      <Section title="Identity">
+        <DebouncedText
+          label="Display name"
+          description="Shown to recipients as the sender name. Leave empty to use your account name."
+          value={c.displayName}
+          onSave={(displayName) => update({ compose: { displayName } })}
+        />
+        <DebouncedText
+          multiline
+          label="Signature"
+          description='Added below a "-- " line in new messages.'
+          value={c.signature}
+          onSave={(signature) => update({ compose: { signature } })}
+        />
+        <Switch
+          label="Add signature to replies and forwards"
+          checked={c.signatureOnReply}
+          onChange={(e) => update({ compose: { signatureOnReply: e.currentTarget.checked } })}
+        />
+      </Section>
+      <Section title="Replying">
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>
+            Start my reply
+          </Text>
+          <SegmentedControl
+            w="fit-content"
+            value={c.replyPosition}
+            onChange={(v) => update({ compose: { replyPosition: v as 'above' | 'below' } })}
+            data={[
+              { value: 'above', label: 'Above the quote' },
+              { value: 'below', label: 'Below the quote' },
+            ]}
+          />
+        </Stack>
+      </Section>
+    </Stack>
+  );
+}
 
 export function SettingsPage() {
-  const [pageSize, setPageSize] = useMailPageSize();
+  const prefs = usePrefs();
+  const loaded = usePrefsLoaded();
+  const update = useUpdatePrefs();
 
   return (
     <Container py="lg" size="sm">
       <Stack>
         <Title order={3}>Settings</Title>
-
-        <Card withBorder>
-          <Stack gap="xs">
-            <Text fw={600}>Mail</Text>
-            <Select
-              label="Messages per page"
-              data={pageSizeOptions}
-              value={String(pageSize)}
-              onChange={(value) => {
-                if (value) setPageSize(Number(value) as MailPageSize);
-              }}
-              w={220}
-            />
-          </Stack>
-        </Card>
+        <Tabs defaultValue="general" keepMounted={false}>
+          <Tabs.List mb="md">
+            <Tabs.Tab value="general" leftSection={<IconPalette size={16} />}>
+              General
+            </Tabs.Tab>
+            <Tabs.Tab value="mail" leftSection={<IconMail size={16} />}>
+              Mail
+            </Tabs.Tab>
+            <Tabs.Tab value="compose" leftSection={<IconPencil size={16} />}>
+              Compose
+            </Tabs.Tab>
+            <Tabs.Tab value="notifications" leftSection={<IconBell size={16} />}>
+              Notifications
+            </Tabs.Tab>
+          </Tabs.List>
+          {loaded ? (
+            <>
+              <Tabs.Panel value="general">
+                <GeneralSettings prefs={prefs} update={update} />
+              </Tabs.Panel>
+              <Tabs.Panel value="mail">
+                <MailSettings prefs={prefs} update={update} />
+              </Tabs.Panel>
+              <Tabs.Panel value="compose">
+                <ComposeSettings prefs={prefs} update={update} />
+              </Tabs.Panel>
+              <Tabs.Panel value="notifications">
+                <NotificationSettings prefs={prefs} update={update} />
+              </Tabs.Panel>
+            </>
+          ) : (
+            <Text c="dimmed">Loading your settings…</Text>
+          )}
+        </Tabs>
       </Stack>
     </Container>
   );
