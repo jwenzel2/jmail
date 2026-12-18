@@ -1,4 +1,4 @@
-import { ImapFlow } from 'imapflow';
+import { ImapFlow, type MailboxLockObject } from 'imapflow';
 import { config } from '../config.js';
 import { getValidAccessToken } from '../services/tokens.js';
 
@@ -29,19 +29,27 @@ const IDLE_MS = 5 * 60 * 1000;
 // (The push watcher recycles for the same reason — see mailWatcher.ts.)
 const MAX_AGE_MS = 4 * 60 * 1000;
 
-interface IdleEntry {
-  client: ImapFlow;
-  stop: () => void;
+// One INBOX IDLE watch per session, shared by all of its open tabs (each SSE
+// stream subscribes). It reconnects with a fresh token before the old one
+// expires, and after any failure, for as long as a tab is listening.
+type InboxListener = (added: number) => void;
+
+interface InboxWatch {
+  email: string;
+  listeners: Set<InboxListener>;
+  client: ImapFlow | null;
+  stopped: boolean;
+  wake: (() => void) | null;
 }
 
-// IDLE watchers per session. Each open browser tab holds its own SSE stream
-// and therefore its own watcher, so a second tab must not close the first
-// one's connection. Capped per session so tabs can't exhaust server slots.
-const idlePool = new Map<string, Set<IdleEntry>>();
-const MAX_IDLE_WATCHERS_PER_SESSION = 3;
+const inboxWatches = new Map<string, InboxWatch>();
+const WATCH_RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
-function stopIdleWatchers(sid: string): void {
-  for (const entry of [...(idlePool.get(sid) ?? [])]) entry.stop();
+function stopInboxWatch(sid: string, watch: InboxWatch): void {
+  watch.stopped = true;
+  if (inboxWatches.get(sid) === watch) inboxWatches.delete(sid);
+  try { watch.client?.close(); } catch { /* ignore */ }
+  watch.wake?.();
 }
 
 // In-flight connection promises, keyed per pool then per session. A cold page
@@ -159,6 +167,30 @@ async function withPool<T>(
   }
 }
 
+/**
+ * Locks and selects `path`, making sure the connection's view of it is current.
+ *
+ * A pooled connection that already has the mailbox selected only learns about
+ * other sessions' changes at its next command: Dovecot reports new mail and
+ * flag changes at the end of a command, so a FETCH run first misses mail that
+ * just arrived (and a UID FETCH for it finds nothing), and yields the pending
+ * flag notices as extra rows with no UID. A NOOP first brings the view up to
+ * date. A fresh SELECT is current already, so it skips the round trip.
+ */
+export async function openMailbox(client: ImapFlow, path: string): Promise<MailboxLockObject> {
+  const before = client.mailbox;
+  const lock = await client.getMailboxLock(path);
+  if (before && client.mailbox === before) {
+    try {
+      await client.noop();
+    } catch (err) {
+      lock.release();
+      throw err;
+    }
+  }
+  return lock;
+}
+
 /** Runs fn with the main IMAP connection for the session (serialized). */
 export function withImap<T>(
   sid: string,
@@ -178,87 +210,101 @@ export function withSearchImap<T>(
 }
 
 /**
- * Starts a dedicated IMAP IDLE watch on a folder for a session.
- * Calls onChange whenever the folder's message count changes, with the number
- * of messages added — 0 when it shrank (expunge, move out), which still
- * matters for refreshing listings but is not new mail.
- * Returns a stop function; calling it closes the IDLE connection.
+ * Calls `listener` whenever the session's INBOX changes, with the number of
+ * messages that arrived (0 for other changes, such as an expunge). All of a
+ * session's tabs share one IDLE connection. Returns an unsubscribe function;
+ * the connection closes when the last listener leaves.
  */
-export async function startIdleWatch(
-  sid: string,
-  email: string,
-  folder: string,
-  onChange: (added: number) => void,
-): Promise<() => void> {
-  // Make room by closing this session's oldest watcher (sets keep insertion order).
-  const existing = idlePool.get(sid);
-  if (existing && existing.size >= MAX_IDLE_WATCHERS_PER_SESSION) {
-    existing.values().next().value?.stop();
+export function watchInbox(sid: string, email: string, listener: InboxListener): () => void {
+  let watch = inboxWatches.get(sid);
+  if (!watch) {
+    watch = { email, listeners: new Set(), client: null, stopped: false, wake: null };
+    inboxWatches.set(sid, watch);
+    void runInboxWatch(sid, watch);
   }
-
-  if (!imapConfigured()) return () => {};
-
-  let token: string | null;
-  try {
-    token = await getValidAccessToken(sid);
-  } catch {
-    return () => {};
-  }
-  if (!token) return () => {};
-
-  let client: ImapFlow;
-  try {
-    client = await connect(email, token);
-  } catch {
-    return () => {};
-  }
-
-  let stopped = false;
-
-  const entry: IdleEntry = {
-    client,
-    stop: () => {
-      stopped = true;
-      const watchers = idlePool.get(sid);
-      watchers?.delete(entry);
-      if (watchers?.size === 0) idlePool.delete(sid);
-      try { client.close(); } catch { /* ignore */ }
-    },
+  watch.listeners.add(listener);
+  const current = watch;
+  return () => {
+    current.listeners.delete(listener);
+    if (current.listeners.size === 0) stopInboxWatch(sid, current);
   };
-  const stop = entry.stop;
+}
 
-  const watchers = idlePool.get(sid) ?? new Set<IdleEntry>();
-  watchers.add(entry);
-  idlePool.set(sid, watchers);
+async function runInboxWatch(sid: string, watch: InboxWatch): Promise<void> {
+  const notify = (added: number) => {
+    for (const listener of [...watch.listeners]) {
+      try { listener(added); } catch { /* a closed stream */ }
+    }
+  };
+  // UIDNEXT seen last; new mail gets UIDs from it, so the gap after a
+  // reconnect is the number of messages that arrived in between.
+  let lastUidNext: number | null = null;
+  let failures = 0;
 
-  void (async () => {
+  while (!watch.stopped) {
+    let client: ImapFlow | null = null;
+    let recycle: NodeJS.Timeout | undefined;
     try {
-      const handler = ({ count, prevCount }: { count: number; prevCount: number }) => {
-        if (!stopped) onChange(Math.max(0, count - prevCount));
-      };
-      client.on('exists', handler);
+      if (!imapConfigured()) return;
+      const token = await getValidAccessToken(sid);
+      if (!token) return; // session ended
+      client = await connect(watch.email, token);
+      if (watch.stopped) return;
+      watch.client = client;
 
-      // Select the target folder. The IMAP server keeps the mailbox selected
-      // for the lifetime of the connection even after we release the JS lock.
-      const lock = await client.getMailboxLock(folder);
+      const lock = await client.getMailboxLock('INBOX');
+      const uidNext = client.mailbox ? client.mailbox.uidNext : 0;
       lock.release();
+      if (lastUidNext !== null && uidNext > lastUidNext) notify(uidNext - lastUidNext);
+      lastUidNext = uidNext;
+      failures = 0;
 
-      while (!stopped && client.usable) {
+      client.on('exists', ({ count, prevCount }: { count: number; prevCount: number }) => {
+        const added = Math.max(0, count - prevCount);
+        // EXISTS doesn't refresh the mailbox's UIDNEXT; arrivals take the next UIDs.
+        if (lastUidNext !== null) lastUidNext += added;
+        if (!watch.stopped) notify(added);
+      });
+
+      // Reconnect with a fresh token before this one goes stale.
+      const active = client;
+      recycle = setTimeout(() => {
+        try { active.close(); } catch { /* ignore */ }
+      }, MAX_AGE_MS);
+      recycle.unref();
+
+      while (!watch.stopped && client.usable) {
         await client.idle();
       }
     } catch {
-      // Connection lost or IDLE unsupported — clean up silently.
+      failures++;
     } finally {
-      stop();
+      clearTimeout(recycle);
+      if (watch.client === client) watch.client = null;
+      try { client?.close(); } catch { /* ignore */ }
     }
-  })();
 
-  return stop;
+    if (watch.stopped) return;
+    // A recycle reconnects almost at once; failures back off. The floor keeps
+    // a connection that closes straight after login from spinning.
+    const delay =
+      failures === 0 ? 1_000 : (WATCH_RETRY_MS[failures - 1] ?? WATCH_RETRY_MS.at(-1) ?? 60_000);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, delay);
+      timer.unref();
+      watch.wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    watch.wake = null;
+  }
 }
 
 /** Closes both IMAP connections for a session (e.g. on logout). */
 export async function closeImap(sid: string): Promise<void> {
-  stopIdleWatchers(sid);
+  const watch = inboxWatches.get(sid);
+  if (watch) stopInboxWatch(sid, watch);
   for (const poolMap of [pool, searchPool]) {
     const entry = poolMap.get(sid);
     if (!entry) continue;

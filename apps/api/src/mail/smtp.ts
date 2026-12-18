@@ -7,7 +7,7 @@ import { getPrefs } from '../repositories/prefs.js';
 import { getValidAccessToken } from '../services/tokens.js';
 import { getFolderByRole } from './folders.js';
 import { invalidateFolderCache } from './messages.js';
-import { withImap } from './imapPool.js';
+import { openMailbox, withImap } from './imapPool.js';
 
 function buildRaw(options: Mail.Options): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -34,7 +34,7 @@ export async function sendMessage(
   if (msg.inReplyToUid && msg.inReplyToFolder) {
     try {
       const orig = await withImap(sid, user.email, async (client) => {
-        const lock = await client.getMailboxLock(msg.inReplyToFolder as string);
+        const lock = await openMailbox(client, msg.inReplyToFolder as string);
         try {
           return await client.fetchOne(`${msg.inReplyToUid}`, { uid: true, envelope: true }, { uid: true });
         } finally {

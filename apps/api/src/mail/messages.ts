@@ -13,7 +13,7 @@ import type { Readable } from 'node:stream';
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { getFolderByRole } from './folders.js';
-import { withImap, withSearchImap } from './imapPool.js';
+import { openMailbox, withImap, withSearchImap } from './imapPool.js';
 import { isRspamdConfigured, learn, type LearnClass } from '../services/rspamd.js';
 import { sanitizeEmailHtml } from './sanitize.js';
 
@@ -101,6 +101,15 @@ export function extractRawHeaders(source: Buffer): string {
 function messageDate(msg: FetchMessageObject): Date {
   const headerDate = parseMessageHeaderDate(headerValue(msg.headers, 'date'));
   return headerDate.getTime() !== 0 ? headerDate : parseMessageHeaderDate(msg.internalDate);
+}
+
+/**
+ * False for the untagged flag-change notices ImapFlow passes through a FETCH
+ * when another session changed flags mid-scan: they carry flags but no UID,
+ * and would otherwise be listed as blank messages.
+ */
+function isMessageRow(msg: FetchMessageObject): boolean {
+  return typeof msg.uid === 'number' && msg.uid > 0;
 }
 
 function toSummary(msg: FetchMessageObject): MessageSummary {
@@ -425,12 +434,12 @@ async function backgroundFillCache(sid: string, email: string, folder: string): 
   const startedAtGeneration = cacheGeneration(sid, email);
   try {
     await withSearchImap(sid, email, async (client) => {
-      const lock = await client.getMailboxLock(folder);
+      const lock = await openMailbox(client, folder);
       try {
         if (readCache(sid, email, folder, 'all')) return;
         const messages: MessageSummary[] = [];
         for await (const msg of client.fetch('1:*', summaryFetchQuery)) {
-          messages.push(toSummary(msg));
+          if (isMessageRow(msg)) messages.push(toSummary(msg));
         }
         // A new-mail event may invalidate this folder while the full scan is
         // running. Never let that older scan repopulate the cache afterward.
@@ -482,7 +491,7 @@ export async function listMessages(
   }
 
   return withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const mbox = client.mailbox;
       if (!mbox || mbox.exists === 0) {
@@ -494,7 +503,7 @@ export async function listMessages(
       if (filter === 'hasAttachments') {
         const messages: MessageSummary[] = [];
         for await (const msg of client.fetch('1:*', summaryFetchQueryFull)) {
-          messages.push(toSummary(msg));
+          if (isMessageRow(msg)) messages.push(toSummary(msg));
         }
         writeCache(sid, email, folder, 'hasAttachments', messages);
         // Also seed the 'all' cache while we have the full data.
@@ -514,7 +523,7 @@ export async function listMessages(
         }
         const messages: MessageSummary[] = [];
         for await (const msg of client.fetch(flagUids, summaryFetchQuery, { uid: true })) {
-          messages.push(toSummary(msg));
+          if (isMessageRow(msg)) messages.push(toSummary(msg));
         }
         writeCache(sid, email, folder, filter, messages);
         return pageMessages(folder, page, pageSize, applyMessageListOptions(messages, filter, sort));
@@ -530,14 +539,14 @@ export async function listMessages(
       if (sort === 'dateDesc' || sort === 'dateAsc') {
         const keys: DateKey[] = [];
         for await (const msg of client.fetch('1:*', dateKeyFetchQuery)) {
-          keys.push({ uid: msg.uid, time: messageDate(msg).getTime() });
+          if (isMessageRow(msg)) keys.push({ uid: msg.uid, time: messageDate(msg).getTime() });
         }
         const total = keys.length;
         const uids = pageUidsByDate(keys, sort, page, pageSize);
         const messages: MessageSummary[] = [];
         if (uids.length > 0) {
           for await (const msg of client.fetch(uids, summaryFetchQuery, { uid: true })) {
-            messages.push(toSummary(msg));
+            if (isMessageRow(msg)) messages.push(toSummary(msg));
           }
         }
         messages.sort(sort === 'dateDesc' ? (a, b) => compareDate(b, a) : (a, b) => compareDate(a, b));
@@ -550,7 +559,7 @@ export async function listMessages(
       // 'all' filter, non-date sort, cold cache: full scan required for correct ordering.
       const messages: MessageSummary[] = [];
       for await (const msg of client.fetch('1:*', summaryFetchQuery)) {
-        messages.push(toSummary(msg));
+        if (isMessageRow(msg)) messages.push(toSummary(msg));
       }
       writeCache(sid, email, folder, 'all', messages);
       return pageMessages(folder, page, pageSize, applyMessageListOptions(messages, filter, sort));
@@ -572,7 +581,7 @@ export async function getMessage(
   { peek = false }: { peek?: boolean } = {},
 ): Promise<MessageDetail | null> {
   return withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const msg = await client.fetchOne(
         `${uid}`,
@@ -640,7 +649,7 @@ export async function downloadMessageSource(
   uid: number,
 ): Promise<Buffer | null> {
   return withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const msg = await client.fetchOne(`${uid}`, { source: true }, { uid: true });
       return msg && msg.source ? msg.source : null;
@@ -670,7 +679,7 @@ export async function streamAttachment(
   sink: (meta: DownloadMeta, content: Readable) => Promise<void>,
 ): Promise<boolean> {
   return withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const dl = await client.download(`${uid}`, partId, { uid: true });
       // imapflow resolves with an empty object (no content) when the part is missing.
@@ -760,7 +769,7 @@ export async function applyAction(
   let sources: Buffer[] = [];
 
   await withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(action.folder);
+    const lock = await openMailbox(client, action.folder);
     try {
       const uids = action.uids;
       // Read the raw messages before moving them: afterwards they have new,
@@ -841,7 +850,7 @@ export async function emptyFolderByRole(
   if (!folder) return null;
   let removed = 0;
   await withImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const mailbox = client.mailbox;
       removed = mailbox && typeof mailbox === 'object' ? mailbox.exists : 0;
@@ -891,7 +900,7 @@ export async function searchMessages(
   // Cold cache: run a header-only IMAP SEARCH on the dedicated search
   // connection so the main connection stays free for other operations.
   return withSearchImap(sid, email, async (client) => {
-    const lock = await client.getMailboxLock(folder);
+    const lock = await openMailbox(client, folder);
     try {
       const found = await client.search(
         { or: [{ subject: query }, { from: query }, { to: query }] },
@@ -910,7 +919,7 @@ export async function searchMessages(
 
       const messages: MessageSummary[] = [];
       for await (const msg of client.fetch(uids, summaryFetchQuery, { uid: true })) {
-        messages.push(toSummary(msg));
+        if (isMessageRow(msg)) messages.push(toSummary(msg));
       }
       return pageMessages(folder, page, pageSize, applyMessageListOptions(messages, filter, sort));
     } finally {

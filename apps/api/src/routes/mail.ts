@@ -9,7 +9,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAuth } from '../plugins/guards.js';
 import { listFolders } from '../mail/folders.js';
-import { startIdleWatch } from '../mail/imapPool.js';
+import { watchInbox } from '../mail/imapPool.js';
 import {
   applyAction,
   downloadMessageSource,
@@ -233,18 +233,15 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
       }
     };
 
+    // If the stream drops (proxy timeout, API restart), reconnect after 5 s.
+    res.write('retry: 5000\n\n');
     send({ type: 'connected' });
 
-    let stopIdle: () => void = () => {};
-    try {
-      stopIdle = await startIdleWatch(sid, email, 'INBOX', (added) => {
-        // Bust the server-side cache so the next client fetch sees fresh data.
-        invalidateFolderCache(sid, email);
-        send({ type: 'mail', folder: 'INBOX', newCount: added });
-      });
-    } catch {
-      /* IDLE unavailable; SSE still provides heartbeats */
-    }
+    const stopIdle = watchInbox(sid, email, (added) => {
+      // Bust the server-side cache so the next client fetch sees fresh data.
+      invalidateFolderCache(sid, email);
+      send({ type: 'mail', folder: 'INBOX', newCount: added });
+    });
 
     const heartbeat = setInterval(() => {
       try {

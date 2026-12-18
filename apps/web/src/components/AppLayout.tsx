@@ -26,7 +26,7 @@ import { useBranding } from '../hooks/useBranding';
 import { useMailEvents } from '../hooks/useMail';
 import { usePrefs } from '../hooks/usePrefs';
 import { useLogout } from '../hooks/useSession';
-import { playSound } from '../utils/sounds';
+import { playSound, unlockAudio } from '../utils/sounds';
 import { isTabLeader, startTabLeaderElection } from '../utils/tabLeader';
 import { PrefsEffects } from './PrefsEffects';
 import { ReminderCenter } from './ReminderCenter';
@@ -62,6 +62,20 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
       .finally(logoutNow);
   };
   useEffect(startTabLeaderElection, []);
+  // Start audio on the first interaction so sounds also play in a background tab.
+  useEffect(() => {
+    const unlock = () => {
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+    return () => {
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+    };
+  }, []);
   const newMailSound = prefs.notifications.newMail;
   const onNewMail = useCallback(() => {
     if (newMailSound.enabled && isTabLeader()) {

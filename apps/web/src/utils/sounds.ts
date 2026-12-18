@@ -6,9 +6,11 @@ import { soundUrl } from '../api/sounds';
  * audio assets to ship or license); uploaded sounds are fetched once from the
  * API and cached as object URLs.
  *
- * Browsers only allow audio after the user has interacted with the page; in a
- * mail app that has always happened by the time mail arrives, and a blocked
- * play() is ignored rather than surfaced.
+ * Browsers only allow audio after the user has interacted with the page, and
+ * an AudioContext created before that starts suspended. unlockAudio() runs on
+ * the first click or key press so the context is running by the time mail
+ * arrives, including when the tab is in the background. A blocked play() is
+ * ignored rather than surfaced.
  */
 
 export const BUILTIN_SOUND_LABELS: Record<BuiltinSound, string> = {
@@ -23,6 +25,24 @@ function audioContext(): AudioContext | null {
   if (typeof window === 'undefined' || !('AudioContext' in window)) return null;
   context ??= new AudioContext();
   return context;
+}
+
+/** Creates and starts the audio context; call from a user gesture. */
+export function unlockAudio(): void {
+  const ctx = audioContext();
+  if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+}
+
+/** Resolves true once the context is running, or false if it can't start now. */
+async function ensureRunning(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') return true;
+  // resume() stays pending (rather than rejecting) until a user gesture, so
+  // give up quickly: a chime that plays later, on the next click, is wrong.
+  await Promise.race([
+    ctx.resume().catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  ]);
+  return (ctx.state as AudioContextState) === 'running';
 }
 
 /** One decaying sine partial. */
@@ -81,11 +101,10 @@ const BUILTINS: Record<BuiltinSound, (ctx: AudioContext, out: AudioNode) => void
   },
 };
 
-function playBuiltin(name: string, volume: number): void {
+async function playBuiltin(name: string, volume: number): Promise<void> {
   const make = BUILTINS[name as BuiltinSound];
   const ctx = audioContext();
-  if (!make || !ctx) return;
-  void ctx.resume().catch(() => undefined);
+  if (!make || !ctx || !(await ensureRunning(ctx))) return;
   const master = ctx.createGain();
   master.gain.value = Math.max(0, Math.min(1, volume));
   master.connect(ctx.destination);
@@ -118,7 +137,7 @@ export function forgetSound(id: string): void {
 export async function playSound(soundId: string, volume: number): Promise<void> {
   try {
     if (soundId.startsWith('builtin:')) {
-      playBuiltin(soundId.slice('builtin:'.length), volume);
+      await playBuiltin(soundId.slice('builtin:'.length), volume);
       return;
     }
     const audio = new Audio(await uploadedUrl(soundId));
