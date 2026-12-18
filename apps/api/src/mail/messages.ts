@@ -274,6 +274,9 @@ interface CachedMessages {
 }
 
 const messageCache = new Map<string, CachedMessages>();
+// Whole-folder UID order from the IMAP server's SORT, per date sort. Shares
+// keys, TTL and invalidation with messageCache (see the functions below).
+const orderCache = new Map<string, { uids: number[]; ts: number }>();
 const cacheGenerations = new Map<string, number>();
 const CACHE_TTL_MS = 60_000;
 // Hard cap on cached folder listings. Each 'all' entry can hold a full folder's
@@ -330,13 +333,51 @@ function writeCache(
   }
 }
 
+function readOrder(sid: string, email: string, folder: string, sort: DateSort): number[] | null {
+  const key = buildCacheKey(sid, email, folder, sort);
+  const entry = orderCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > CACHE_TTL_MS) {
+    orderCache.delete(key);
+    return null;
+  }
+  return entry.uids;
+}
+
+function writeOrder(
+  sid: string,
+  email: string,
+  folder: string,
+  sort: DateSort,
+  uids: number[],
+): void {
+  const key = buildCacheKey(sid, email, folder, sort);
+  orderCache.delete(key);
+  orderCache.set(key, { uids, ts: Date.now() });
+  while (orderCache.size > CACHE_MAX_ENTRIES) {
+    const oldest = orderCache.keys().next().value;
+    if (oldest === undefined) break;
+    orderCache.delete(oldest);
+  }
+}
+
+function deleteCachedByPrefix(prefix: string): void {
+  for (const cache of [messageCache, orderCache]) {
+    for (const key of cache.keys()) {
+      if (key.startsWith(prefix)) cache.delete(key);
+    }
+  }
+}
+
 // Actively drop expired entries so idle/abandoned sessions don't retain their
 // cached folder listings until a read that may never come. Mirrors the IMAP
 // pool sweeper in imapPool.ts.
 const cacheSweeper = setInterval(() => {
   const now = Date.now();
-  for (const [key, entry] of messageCache) {
-    if (now - entry.ts > CACHE_TTL_MS) messageCache.delete(key);
+  for (const cache of [messageCache, orderCache]) {
+    for (const [key, entry] of cache) {
+      if (now - entry.ts > CACHE_TTL_MS) cache.delete(key);
+    }
   }
 }, CACHE_TTL_MS);
 cacheSweeper.unref();
@@ -352,18 +393,12 @@ export function invalidateFolderCache(sid: string, email: string): void {
     if (oldest === undefined) break;
     cacheGenerations.delete(oldest);
   }
-  const prefix = `${sid}\x00${email}\x00`;
-  for (const key of messageCache.keys()) {
-    if (key.startsWith(prefix)) messageCache.delete(key);
-  }
+  deleteCachedByPrefix(`${sid}\x00${email}\x00`);
 }
 
 /** Drops cached listings for one folder while preserving unrelated folders. */
 function invalidateMessageFolderCache(sid: string, email: string, folder: string): void {
-  const prefix = `${sid}\x00${email}\x00${folder}\x00`;
-  for (const key of messageCache.keys()) {
-    if (key.startsWith(prefix)) messageCache.delete(key);
-  }
+  deleteCachedByPrefix(`${sid}\x00${email}\x00${folder}\x00`);
 }
 
 /** Removes messages from every cached view of a source folder after MOVE/DELETE. */
@@ -378,6 +413,11 @@ function removeCachedMessages(
   for (const [key, entry] of messageCache) {
     if (!key.startsWith(prefix)) continue;
     entry.messages = entry.messages.filter((message) => !removed.has(message.uid));
+    entry.ts = Date.now();
+  }
+  for (const [key, entry] of orderCache) {
+    if (!key.startsWith(prefix)) continue;
+    entry.uids = entry.uids.filter((uid) => !removed.has(uid));
     entry.ts = Date.now();
   }
 }
@@ -457,6 +497,120 @@ async function backgroundFillCache(sid: string, email: string, folder: string): 
   }
 }
 
+type DateSort = 'dateDesc' | 'dateAsc';
+
+const atom = (value: string) => ({ type: 'ATOM', value });
+
+/**
+ * The selected mailbox's UIDs in date order, sorted by the IMAP server (RFC
+ * 5256 SORT on DATE: the Date header, or arrival time when it is missing or
+ * unparseable). Null when the server can't SORT.
+ *
+ * ImapFlow has no SORT command, so this uses its exec(), the same internal
+ * call its SEARCH is built on. If a future ImapFlow drops it, this returns
+ * null and listings fall back to ordering the folder themselves.
+ */
+async function serverSortedUids(client: ImapFlow, sort: DateSort): Promise<number[] | null> {
+  type Untagged = { attributes?: { value?: unknown }[] } | undefined;
+  type Exec = (
+    command: string,
+    attributes: unknown[],
+    options: { untagged: Record<string, (untagged: Untagged) => Promise<void>> },
+  ) => Promise<{ next: () => void }>;
+  const exec = (client as unknown as { exec?: Exec }).exec;
+  if (!client.capabilities.has('SORT') || typeof exec !== 'function') return null;
+
+  const uids: number[] = [];
+  const criteria = sort === 'dateDesc' ? [atom('REVERSE'), atom('DATE')] : [atom('DATE')];
+  try {
+    const response = await exec.call(client, 'UID SORT', [criteria, atom('UTF-8'), atom('ALL')], {
+      untagged: {
+        SORT: async (untagged) => {
+          for (const attribute of untagged?.attributes ?? []) {
+            const uid = Number(attribute.value);
+            if (Number.isSafeInteger(uid) && uid > 0) uids.push(uid);
+          }
+        },
+      },
+    });
+    response.next();
+  } catch {
+    return null;
+  }
+  return uids;
+}
+
+function orderedPage(
+  uids: readonly number[],
+  byUid: ReadonlyMap<number, MessageSummary>,
+): MessageSummary[] {
+  return uids.flatMap((uid) => byUid.get(uid) ?? []);
+}
+
+/**
+ * The unfiltered date views (the usual Inbox view), in the IMAP server's own
+ * SORT order. Both a cold and a cached page use that one order, so the list
+ * never reshuffles between them, and the server answers from its index
+ * instead of jmail reading every message's Date header. Null when the server
+ * can't SORT; the caller then orders the folder itself.
+ */
+async function listByServerDate(
+  sid: string,
+  email: string,
+  folder: string,
+  page: number,
+  pageSize: number,
+  sort: DateSort,
+): Promise<MessageListResponse | null> {
+  const start = (page - 1) * pageSize;
+  const response = (order: number[], messages: MessageSummary[]): MessageListResponse => ({
+    folder,
+    total: order.length,
+    page,
+    pageSize,
+    messages,
+  });
+
+  const cachedOrder = readOrder(sid, email, folder, sort);
+  const cachedAll = readCache(sid, email, folder, 'all');
+  if (cachedOrder && cachedAll) {
+    const pageUids = cachedOrder.slice(start, start + pageSize);
+    const byUid = new Map(cachedAll.map((message) => [message.uid, message]));
+    if (pageUids.every((uid) => byUid.has(uid))) {
+      return response(cachedOrder, orderedPage(pageUids, byUid));
+    }
+  }
+
+  return withImap(sid, email, async (client) => {
+    const lock = await openMailbox(client, folder);
+    try {
+      let order = readOrder(sid, email, folder, sort);
+      if (!order) {
+        order = await serverSortedUids(client, sort);
+        if (!order) return null;
+        writeOrder(sid, email, folder, sort, order);
+      }
+      const pageUids = order.slice(start, start + pageSize);
+      const onPage = new Set(pageUids);
+      const byUid = new Map<number, MessageSummary>();
+      for (const message of readCache(sid, email, folder, 'all') ?? []) {
+        if (onPage.has(message.uid)) byUid.set(message.uid, message);
+      }
+      const missing = pageUids.filter((uid) => !byUid.has(uid));
+      if (missing.length > 0) {
+        for await (const msg of client.fetch(missing, summaryFetchQuery, { uid: true })) {
+          if (isMessageRow(msg)) byUid.set(msg.uid, toSummary(msg));
+        }
+        // Fill the full cache for later pages, filters and other sorts.
+        void backgroundFillCache(sid, email, folder);
+      }
+      return response(order, orderedPage(pageUids, byUid));
+    } finally {
+      lock.release();
+    }
+  });
+}
+
 /** Lists a filtered and sorted page of messages. */
 export async function listMessages(
   sid: string,
@@ -467,6 +621,11 @@ export async function listMessages(
   filter: MessageListFilter,
   sort: MessageListSort,
 ): Promise<MessageListResponse> {
+  if (filter === 'all' && (sort === 'dateDesc' || sort === 'dateAsc')) {
+    const listed = await listByServerDate(sid, email, folder, page, pageSize, sort);
+    if (listed) return listed;
+  }
+
   // Full-folder cache serves any filter/sort — except 'hasAttachments', which needs
   // bodyStructure that is not populated in the normal (lightweight) full cache.
   const fullCache = readCache(sid, email, folder, 'all');
@@ -529,7 +688,8 @@ export async function listMessages(
         return pageMessages(folder, page, pageSize, applyMessageListOptions(messages, filter, sort));
       }
 
-      // 'all' filter, date sort, cold cache. Order the whole folder by date
+      // 'all' filter, date sort, cold cache, and the server can't SORT (see
+      // listByServerDate). Order the whole folder by date
       // using only each message's Date header and arrival time, then fetch
       // full summaries for just this page. Delivery (sequence) order is not
       // date order: moved, imported or late-delivered mail would put the wrong
