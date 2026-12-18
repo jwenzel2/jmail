@@ -390,8 +390,14 @@ enable_password = "$2$...";      # generate with: rspamadm pw
 
 Set `RSPAMD_CONTROLLER_URL` and `RSPAMD_PASSWORD` (the plain-text password) in
 `/etc/jmail/api.env`, then restart `jmail-api.service`. Firewall port 11334 so only the API host can
-reach it. As an alternative to the password, add the API host to the controller's `secure_ip`. The
-**Admin** page shows controller reachability and Bayes learn counts from `/stat`.
+reach it. As an alternative to the password, add the API host to the controller's `secure_ip`.
+
+The **Admin** page shows the controller's statistics since Rspamd last started: scanned messages,
+spam rate, per-action counts, message rate over the last day/week/month/year (`/graph`), the
+symbols that fire most (`/counters`), Bayes statfiles, and the most recently scanned messages
+(`/history`). These are read-only endpoints, so if you only want the statistics, the controller's
+read-only `password` is enough; learning from **Report spam** needs the `enable_password`. Recent
+history includes message IDs and client IPs of all scanned mail, so the page is limited to admins.
 
 Learning happens only when messages are reported through jmail. Training from other IMAP clients
 that move mail into Junk needs Rspamd's own IMAPSieve integration (`rspamc learn_spam`) on
@@ -430,6 +436,12 @@ systemctl restart jmail-api.service
 ```
 
 The restart applies any pending migrations through the unit's `ExecStartPre` command.
+
+Releases that add user settings, notification sounds and calendar reminders create the
+`notification_sounds` and `calendar_reminder_state` tables and add `calendar_events.reminder_minutes`
+(migrations `1700000005000` and `1700000006000`). Users' existing "messages per page" choice moves
+from the browser to the server the first time they open jmail after the upgrade. Uploaded sounds
+are stored in the database, at most 10 per user and 512 KB each.
 
 ### Upgrading a host installed on Node.js 22 and pnpm 9
 

@@ -23,6 +23,13 @@ export default defineConfig({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            // Charts are only used on the admin spam page; keep them (and
+            // recharts' d3 dependencies) out of the chunks every user loads.
+            {
+              name: 'charts',
+              test: /node_modules[\\/](@mantine[\\/]charts|recharts|d3-|victory-vendor|decimal\.js-light|es-toolkit|immer|reselect|@reduxjs|react-redux|redux|use-sync-external-store|eventemitter3|tiny-invariant|internmap)/,
+              priority: 4,
+            },
             { name: 'icons', test: /node_modules[\\/]@tabler[\\/]/, priority: 3 },
             { name: 'mantine', test: /node_modules[\\/]@mantine[\\/]/, priority: 2 },
             { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },

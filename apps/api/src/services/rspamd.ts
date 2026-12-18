@@ -1,4 +1,13 @@
-import type { RspamdStatus } from '@jmail/shared';
+import {
+  RSPAMD_ACTIONS,
+  type RspamdAction,
+  type RspamdCounters,
+  type RspamdGraphType,
+  type RspamdHistory,
+  type RspamdHistoryRow,
+  type RspamdStatus,
+  type RspamdThroughput,
+} from '@jmail/shared';
 import { config } from '../config.js';
 
 /**
@@ -93,26 +102,81 @@ export async function learn(
 
 interface StatFile {
   symbol?: unknown;
+  type?: unknown;
   revision?: unknown;
+  users?: unknown;
 }
 
 interface StatResponse {
   version?: unknown;
+  uptime?: unknown;
   scanned?: unknown;
   learned?: unknown;
+  spam_count?: unknown;
+  ham_count?: unknown;
+  connections?: unknown;
+  control_connections?: unknown;
+  actions?: unknown;
+  scan_times?: unknown;
   statfiles?: unknown;
 }
 
-const count = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
+const count = (v: unknown): number | null => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+};
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** Sums the learn count (`revision`) of Bayes statfiles whose symbol matches. */
 function learnedFor(statfiles: StatFile[], pattern: RegExp): number | null {
-  const matching = statfiles.filter(
-    (s) => typeof s.symbol === 'string' && pattern.test(s.symbol),
-  );
+  const matching = statfiles.filter((s) => typeof s.symbol === 'string' && pattern.test(s.symbol));
   if (matching.length === 0) return null;
   return matching.reduce((sum, s) => sum + (count(s.revision) ?? 0), 0);
+}
+
+type ControllerResult = { configured: boolean; reachable: boolean; error: string | null };
+
+/**
+ * GETs a read-only controller endpoint (the read-only `password` suffices).
+ * Never throws: failures come back as `{ result: { reachable: false, error } }`.
+ */
+async function controllerGet(path: string): Promise<{ result: ControllerResult; body: unknown }> {
+  const result: ControllerResult = {
+    configured: isRspamdConfigured(),
+    reachable: false,
+    error: null,
+  };
+  if (!result.configured) return { result, body: null };
+  try {
+    const res = await fetch(endpoint(path), {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return {
+        result: { ...result, error: `HTTP ${res.status}: ${await errorDetail(res)}` },
+        body: null,
+      };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+      return { result: { ...result, error: body.error }, body: null };
+    }
+    return { result: { ...result, reachable: true }, body };
+  } catch (err) {
+    return { result: { ...result, error: (err as Error).message }, body: null };
+  }
+}
+
+function parseActions(v: unknown): Record<RspamdAction, number> | null {
+  if (!v || typeof v !== 'object') return null;
+  const source = v as Record<string, unknown>;
+  return Object.fromEntries(
+    RSPAMD_ACTIONS.map((action) => [action, count(source[action]) ?? 0]),
+  ) as Record<RspamdAction, number>;
 }
 
 /** Reads controller statistics; never throws (errors are reported in the result). */
@@ -126,27 +190,161 @@ export async function getStatus(): Promise<RspamdStatus> {
     learned: null,
     learnedSpam: null,
     learnedHam: null,
+    uptime: null,
+    spamCount: null,
+    hamCount: null,
+    connections: null,
+    controlConnections: null,
+    actions: null,
+    avgScanTimeMs: null,
+    statfiles: [],
   };
-  if (!empty.configured) return empty;
+  const { result, body: raw } = await controllerGet('/stat');
+  if (!result.reachable || !raw || typeof raw !== 'object') return { ...empty, ...result };
+  const body = raw as StatResponse;
+  const statfiles = Array.isArray(body.statfiles) ? (body.statfiles as StatFile[]) : [];
+  const scanTimes = Array.isArray(body.scan_times)
+    ? body.scan_times.filter((t): t is number => typeof t === 'number' && t >= 0)
+    : [];
+  return {
+    ...empty,
+    ...result,
+    version: typeof body.version === 'string' ? body.version : null,
+    scanned: count(body.scanned),
+    learned: count(body.learned),
+    learnedSpam: learnedFor(statfiles, /SPAM/i),
+    learnedHam: learnedFor(statfiles, /HAM/i),
+    uptime: count(body.uptime),
+    spamCount: count(body.spam_count),
+    hamCount: count(body.ham_count),
+    connections: count(body.connections),
+    controlConnections: count(body.control_connections),
+    actions: parseActions(body.actions),
+    avgScanTimeMs: scanTimes.length
+      ? (scanTimes.reduce((a, b) => a + b, 0) / scanTimes.length) * 1000
+      : null,
+    statfiles: statfiles
+      .filter((f) => typeof f.symbol === 'string')
+      .map((f) => ({
+        symbol: f.symbol as string,
+        type: str(f.type),
+        learned: count(f.revision),
+        users: count(f.users),
+      })),
+  };
+}
 
-  try {
-    const res = await fetch(endpoint('/stat'), {
-      headers: authHeaders(),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) return { ...empty, error: `HTTP ${res.status}: ${await errorDetail(res)}` };
-    const body = (await res.json()) as StatResponse;
-    const statfiles = Array.isArray(body.statfiles) ? (body.statfiles as StatFile[]) : [];
-    return {
-      ...empty,
-      reachable: true,
-      version: typeof body.version === 'string' ? body.version : null,
-      scanned: count(body.scanned),
-      learned: count(body.learned),
-      learnedSpam: learnedFor(statfiles, /SPAM/i),
-      learnedHam: learnedFor(statfiles, /HAM/i),
-    };
-  } catch (err) {
-    return { ...empty, error: (err as Error).message };
-  }
+/**
+ * Message rate per action from `/graph`. The controller returns one series
+ * per action, in RSPAMD_ACTIONS order, of `{x: unix seconds, y: msg/s|null}`
+ * points sharing the same x values; rates are converted to messages/minute.
+ */
+export async function getThroughput(type: RspamdGraphType): Promise<RspamdThroughput> {
+  const { result, body } = await controllerGet(`/graph?type=${type}`);
+  if (!result.reachable || !Array.isArray(body)) return { ...result, type, points: [] };
+  const series = body as unknown[];
+  const byTime = new Map<number, Record<RspamdAction, number | null>>();
+  RSPAMD_ACTIONS.forEach((action, index) => {
+    const points = series[index];
+    if (!Array.isArray(points)) return;
+    for (const point of points as { x?: unknown; y?: unknown }[]) {
+      const x = num(point?.x);
+      if (x === null) continue;
+      const t = x * 1000;
+      let rates = byTime.get(t);
+      if (!rates) {
+        rates = Object.fromEntries(RSPAMD_ACTIONS.map((a) => [a, null])) as Record<
+          RspamdAction,
+          number | null
+        >;
+        byTime.set(t, rates);
+      }
+      const y = num(point.y);
+      rates[action] = y === null || y < 0 ? null : y * 60;
+    }
+  });
+  return {
+    ...result,
+    type,
+    points: [...byTime.entries()].sort(([a], [b]) => a - b).map(([t, rates]) => ({ t, rates })),
+  };
+}
+
+/** The symbols that fired most often since Rspamd started, from `/counters`. */
+export async function getCounters(limit = 25): Promise<RspamdCounters> {
+  const { result, body } = await controllerGet('/counters');
+  if (!result.reachable || !Array.isArray(body)) return { ...result, symbols: [] };
+  const symbols = (body as Record<string, unknown>[])
+    .map((c) => ({
+      symbol: str(c.symbol),
+      weight: num(c.weight) ?? 0,
+      hits: count(c.hits) ?? 0,
+      timeMs: num(c.time),
+    }))
+    .filter((c): c is RspamdCounters['symbols'][number] & { symbol: string } =>
+      Boolean(c.symbol && c.hits > 0),
+    )
+    .sort((a, b) => b.hits - a.hits || a.symbol.localeCompare(b.symbol))
+    .slice(0, limit);
+  return { ...result, symbols };
+}
+
+function addresses(v: unknown): string[] {
+  if (typeof v === 'string') return v ? [v] : [];
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((a) =>
+    typeof a === 'string' ? [a] : a && typeof a === 'object' && 'addr' in a ? [String(a.addr)] : [],
+  );
+}
+
+/** Normalizes one history row (legacy array format or `version: 2` rows). */
+function historyRow(row: Record<string, unknown>): RspamdHistoryRow | null {
+  const unix = num(row.unix_time);
+  const action = str(row.action);
+  if (unix === null || !action) return null;
+  const symbols =
+    row.symbols && typeof row.symbols === 'object'
+      ? Object.entries(row.symbols as Record<string, { score?: unknown }>)
+          .map(([name, sym]) => ({ name, score: num(sym?.score) ?? 0 }))
+          .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+          .map((sym) => sym.name)
+      : [];
+  const sender = str(row.sender_mime) ?? str(row.sender_smtp) ?? null;
+  const rcpt = addresses(row.rcpt_mime);
+  const scanTime = num(row.scan_time);
+  const messageId = str(row['message-id']) ?? str(row.id);
+  return {
+    time: new Date(unix * 1000).toISOString(),
+    messageId: messageId === 'undef' ? null : messageId,
+    ip: str(row.ip) === 'unknown' ? null : str(row.ip),
+    sender,
+    recipients: rcpt.length ? rcpt : addresses(row.rcpt_smtp),
+    subject: str(row.subject),
+    user: str(row.user),
+    action,
+    score: num(row.score),
+    requiredScore: num(row.required_score),
+    size: count(row.size),
+    scanTimeMs: scanTime === null ? null : scanTime * 1000,
+    symbols,
+  };
+}
+
+/** Recently scanned messages, newest first, from `/history`. */
+export async function getHistory(limit = 50): Promise<RspamdHistory> {
+  const { result, body } = await controllerGet(`/history?from=0&to=${limit - 1}`);
+  if (!result.reachable) return { ...result, rows: [] };
+  const raw = Array.isArray(body)
+    ? body
+    : body && typeof body === 'object' && Array.isArray((body as { rows?: unknown }).rows)
+      ? (body as { rows: unknown[] }).rows
+      : [];
+  const rows = (raw as unknown[])
+    .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object')
+    .map(historyRow)
+    .filter((r): r is RspamdHistoryRow => r !== null)
+    .sort((a, b) => b.time.localeCompare(a.time))
+    // Some controller versions ignore from/to and return everything.
+    .slice(0, limit);
+  return { ...result, rows };
 }

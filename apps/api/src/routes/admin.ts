@@ -1,9 +1,18 @@
-import { brandingUpdateSchema, type AuditList, type RspamdStatus } from '@jmail/shared';
+import {
+  brandingUpdateSchema,
+  rspamdGraphTypeSchema,
+  type AuditList,
+  type RspamdCounters,
+  type RspamdHistory,
+  type RspamdStatus,
+  type RspamdThroughput,
+} from '@jmail/shared';
+import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { requireAdmin } from '../plugins/guards.js';
 import { listAudit, recordAudit } from '../repositories/audit.js';
 import { updateBranding } from '../repositories/branding.js';
-import { getStatus } from '../services/rspamd.js';
+import { getCounters, getHistory, getStatus, getThroughput } from '../services/rspamd.js';
 
 /** Admin-only management endpoints (branding, Rspamd status, audit). */
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
@@ -23,6 +32,20 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   // ── Rspamd controller status ──
   app.get('/api/admin/spam/status', async (): Promise<RspamdStatus> => getStatus());
+
+  app.get('/api/admin/spam/graph', async (req): Promise<RspamdThroughput> => {
+    const { type } = z.object({ type: rspamdGraphTypeSchema.default('day') }).parse(req.query);
+    return getThroughput(type);
+  });
+
+  app.get('/api/admin/spam/counters', async (): Promise<RspamdCounters> => getCounters());
+
+  app.get('/api/admin/spam/history', async (req): Promise<RspamdHistory> => {
+    const { limit } = z
+      .object({ limit: z.coerce.number().int().min(1).max(200).default(50) })
+      .parse(req.query);
+    return getHistory(limit);
+  });
 
   // ── Audit log ──
   app.get('/api/admin/audit', async (): Promise<AuditList> => {

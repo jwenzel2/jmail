@@ -1,0 +1,66 @@
+[
+ {
+  "symbol": "SINGLE_SHORT_PART",
+  "weight": 0.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.002
+ },
+ {
+  "symbol": "MISSING_XM_UA",
+  "weight": 0.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.002
+ },
+ {
+  "symbol": "R_MISSING_CHARSET",
+  "weight": 0.5,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.002
+ },
+ {
+  "symbol": "ONCE_RECEIVED",
+  "weight": 4.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.252
+ },
+ {
+  "symbol": "ONCE_RECEIVED_STRICT",
+  "weight": 4.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.252
+ },
+ {
+  "symbol": "DIRECT_TO_MX",
+  "weight": 0.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 7,
+  "time": 0.252
+ },
+ {
+  "symbol": "SHORT_PART_BAD_HEADERS",
+  "weight": 7.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 0,
+  "time": 0.0
+ },
+ {
+  "symbol": "HTML_TINY_PIXEL_PROBE",
+  "weight": 3.0,
+  "frequency": 0.0,
+  "frequency_stddev": 0.0,
+  "hits": 0,
+  "time": 0.0
+ }
+]

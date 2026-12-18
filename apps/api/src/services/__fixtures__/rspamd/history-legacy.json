@@ -1,0 +1,81 @@
+[
+ {
+  "time": "2026-12-18 03:32:14",
+  "unix_time": 1797564734,
+  "id": "undef",
+  "ip": "unknown",
+  "action": "reject",
+  "score": 15.0,
+  "required_score": 15.0,
+  "symbols": {
+   "GTUBE": {
+    "score": 0.0
+   }
+  },
+  "size": 128,
+  "scan_time": 0.000255,
+  "from": "unknown"
+ },
+ {
+  "time": "2026-12-18 03:28:29",
+  "unix_time": 1797564509,
+  "id": "m1@example.org",
+  "ip": "203.0.113.5",
+  "action": "add header",
+  "score": 13.5,
+  "required_score": 15.0,
+  "symbols": {
+   "HFILTER_HOSTNAME_UNKNOWN": {
+    "score": 0.0
+   },
+   "FROM_HAS_DN": {
+    "score": 0.0
+   },
+   "FROM_EQ_ENVFROM": {
+    "score": 0.0
+   },
+   "TO_DN_NONE": {
+    "score": 0.0
+   },
+   "TO_MATCH_ENVRCPT_ALL": {
+    "score": 0.0
+   },
+   "DMARC_POLICY_REJECT": {
+    "score": 0.0
+   },
+   "MIME_GOOD": {
+    "score": 0.0
+   },
+   "R_DKIM_NA": {
+    "score": 0.0
+   },
+   "MID_RHS_MATCH_FROM": {
+    "score": 0.0
+   },
+   "RBL_SPAMHAUS_PBL": {
+    "score": 0.0
+   },
+   "RCVD_COUNT_ZERO": {
+    "score": 0.0
+   },
+   "R_SPF_FAIL": {
+    "score": 0.0
+   },
+   "RDNS_NONE": {
+    "score": 0.0
+   },
+   "SINGLE_SHORT_PART": {
+    "score": 0.0
+   },
+   "ONCE_RECEIVED": {
+    "score": 0.0
+   },
+   "RCPT_COU": {
+    "score": 0.0
+   }
+  },
+  "size": 157,
+  "scan_time": 0.972552,
+  "from": "203.0.113.5"
+ }
+]

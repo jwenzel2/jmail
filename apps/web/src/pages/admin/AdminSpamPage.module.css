@@ -1,0 +1,65 @@
+/*
+ * Chart colors by role. One categorical slot per Rspamd action, in
+ * controller order, with light and dark steps chosen separately (both sets
+ * pass colorblind-separation checks on their card surface). Light slots 2–5
+ * are under 3:1 on white, so every chart ships labels and a table view.
+ */
+.root {
+  --spam-series-1: #257de0; /* reject */
+  --spam-series-2: #f47230; /* soft reject */
+  --spam-series-3: #00b894; /* rewrite subject */
+  --spam-series-4: #f2a600; /* add header */
+  --spam-series-5: #ee7fac; /* greylist */
+  --spam-series-6: #008a17; /* no action */
+  /* Neutral magnitude bars (symbol hits are not an action). */
+  --spam-sequential: var(--mantine-color-gray-5);
+  --spam-track: var(--mantine-color-gray-1);
+}
+
+:global([data-mantine-color-scheme='dark']) .root {
+  --spam-series-1: #338ced;
+  --spam-series-2: #e76624;
+  --spam-series-3: #00a888;
+  --spam-series-4: #d28e05;
+  --spam-series-5: #e24d8b;
+  --spam-series-6: #0aac23;
+  --spam-sequential: var(--mantine-color-dark-2);
+  --spam-track: var(--mantine-color-dark-5);
+}
+
+.panel {
+  height: 100%;
+}
+
+@media (min-width: 62em) {
+  .wide {
+    grid-column: span 2;
+  }
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr 5.5rem;
+  align-items: center;
+  gap: 8px;
+}
+
+.barTrack {
+  flex: 1;
+  min-width: 60px;
+  height: 10px;
+  border-radius: 4px;
+  background: var(--spam-track);
+  overflow: hidden;
+}
+
+.bar {
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  min-width: 2px;
+}
+
+.barValue {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

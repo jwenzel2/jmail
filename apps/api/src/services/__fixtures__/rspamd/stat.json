@@ -1,0 +1,50 @@
+{
+ "version": "4.3.3",
+ "git_id": "2be072680",
+ "release_base": "4.3.1",
+ "dev": true,
+ "config_id": "3ysfqx5ar4akob4f",
+ "uptime": 443,
+ "read_only": true,
+ "scanned": 10,
+ "learned": 0,
+ "actions": {
+  "reject": 3,
+  "soft reject": 0,
+  "rewrite subject": 0,
+  "add header": 7,
+  "greylist": 0,
+  "no action": 0
+ },
+ "scan_times": [
+  0.972552,
+  0.003491,
+  0.003154,
+  0.005469,
+  0.004255,
+  0.002175,
+  0.437222,
+  0.000255,
+  0.000236,
+  0.000203,
+  null,
+  null
+ ],
+ "spam_count": 10,
+ "ham_count": 0,
+ "connections": 0,
+ "control_connections": 43,
+ "pools_allocated": 158,
+ "pools_freed": 93,
+ "bytes_allocated": 20189272,
+ "chunks_allocated": 173,
+ "shared_chunks_allocated": 4,
+ "chunks_freed": 0,
+ "chunks_oversized": 1,
+ "fragmented": 0,
+ "total_learns": 0,
+ "statfiles": [],
+ "fuzzy_hashes": {
+  "rspamd.com": 7595411
+ }
+}
