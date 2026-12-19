@@ -20,6 +20,7 @@ import {
   listMessageUids,
   searchMessages,
   searchMessagesGrouped,
+  SEARCH_GROUPS,
   streamAttachment,
 } from '../mail/messages.js';
 import { pipeline } from 'node:stream/promises';
@@ -59,6 +60,14 @@ const searchQuerySchema = z.object({
 const groupedSearchQuerySchema = z.object({
   folder: z.string().default('INBOX'),
   q: z.string().trim().min(1).max(200),
+  // Comma-separated subset of subject,body,to,from; all of them by default.
+  fields: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(',').map((f) => f.trim()) : [...SEARCH_GROUPS]))
+    .pipe(z.array(z.enum(SEARCH_GROUPS)).min(1)),
+  // Whether to include matching address-book contacts.
+  contacts: z.enum(['0', '1']).default('1'),
 });
 
 const uidsQuerySchema = z.object({
@@ -125,10 +134,11 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
   // the address-book contacts that match.
   app.get('/api/mail/search/grouped', async (req) => {
     const { sid, email } = authed(req);
-    const { folder, q } = groupedSearchQuerySchema.parse(req.query);
+    const query = groupedSearchQuerySchema.parse(req.query);
+    const { folder, q, fields } = query;
     const [groups, contacts] = await Promise.all([
-      searchMessagesGrouped(sid, email, folder, q),
-      listContacts(req.currentUser!.id, q),
+      searchMessagesGrouped(sid, email, folder, q, fields),
+      query.contacts === '1' ? listContacts(req.currentUser!.id, q) : Promise.resolve([]),
     ]);
     return { folder, query: q, ...groups, contacts };
   });

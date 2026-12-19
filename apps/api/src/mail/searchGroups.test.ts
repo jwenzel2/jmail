@@ -8,7 +8,8 @@ vi.mock('./imapPool.js', () => ({
 vi.mock('../services/rspamd.js', () => ({ isRspamdConfigured: vi.fn(), learn: vi.fn() }));
 vi.mock('./folders.js', () => ({ getFolderByRole: vi.fn() }));
 
-const { assignSearchGroups } = await import('./messages.js');
+const { assignSearchGroups, searchMessagesGrouped } = await import('./messages.js');
+const pool = await import('./imapPool.js');
 
 describe('assignSearchGroups', () => {
   it('puts each message in its first matching group, newest first', () => {
@@ -28,5 +29,32 @@ describe('assignSearchGroups', () => {
     );
     expect(groups.subject).toEqual([3, 2]);
     expect(groups.body).toEqual([4]);
+  });
+});
+
+describe('searchMessagesGrouped', () => {
+  it('searches only the requested fields over IMAP', async () => {
+    const searched: string[] = [];
+    const client = {
+      search: vi.fn(async (criteria: Record<string, string>) => {
+        searched.push(...Object.keys(criteria));
+        return [];
+      }),
+      fetch: vi.fn(),
+    };
+    vi.mocked(pool.openMailbox).mockResolvedValue({ release: vi.fn() } as never);
+    vi.mocked(pool.withImap).mockImplementation(((
+      _s: string,
+      _e: string,
+      fn: (c: unknown) => unknown,
+    ) => fn(client)) as never);
+    const result = await searchMessagesGrouped('sid', 'me@example.com', 'INBOX', 'invoice', [
+      'subject',
+      'to',
+      'from',
+    ]);
+    expect(searched).toEqual(['subject', 'to', 'from']);
+    expect(result).toEqual({ subject: [], to: [], from: [] });
+    expect(client.fetch).not.toHaveBeenCalled();
   });
 });

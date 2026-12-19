@@ -1136,46 +1136,87 @@ export function assignSearchGroups(
   return out;
 }
 
+function addressMatches(list: MailAddress[], q: string): boolean {
+  return list.some(
+    (a) => (a.name ?? '').toLowerCase().includes(q) || a.address.toLowerCase().includes(q),
+  );
+}
+
+/** In-memory match of a cached summary against one header group. */
+function summaryMatches(m: MessageSummary, group: SearchGroup, q: string): boolean {
+  if (group === 'subject') return m.subject.toLowerCase().includes(q);
+  if (group === 'to') return addressMatches(m.to, q);
+  if (group === 'from') return addressMatches(m.from, q);
+  return false;
+}
+
 /**
- * Searches a folder's subjects, bodies, recipients and senders on the IMAP
- * server and returns the matches grouped by the field that matched. A message
- * appears once, in its first matching group.
+ * Searches a folder for `query` in the given fields and returns the matches
+ * grouped by the field that matched. A message appears once, in its first
+ * matching group. Subject, To and From are matched against the cached folder
+ * listing when there is one; body searches always go to the IMAP server and
+ * can be slow on large folders without a full-text index.
  */
 export async function searchMessagesGrouped(
   sid: string,
   email: string,
   folder: string,
   query: string,
-): Promise<GroupedSearch> {
+  fields: readonly SearchGroup[] = SEARCH_GROUPS,
+): Promise<Partial<GroupedSearch>> {
   const q = query.trim();
-  return withSearchImap(sid, email, async (client) => {
-    const lock = await openMailbox(client, folder);
-    try {
-      const hits = {} as Record<SearchGroup, number[]>;
-      for (const group of SEARCH_GROUPS) {
-        hits[group] = (await client.search({ [group]: q }, { uid: true })) || [];
-      }
-      const groups = assignSearchGroups(hits);
-      const wanted = SEARCH_GROUPS.flatMap((group) => groups[group]);
-      const byUid = new Map<number, MessageSummary>();
-      if (wanted.length > 0) {
-        for await (const msg of client.fetch(wanted, summaryFetchQuery, { uid: true })) {
-          if (isMessageRow(msg)) {
-            const summary = toSummary(msg);
-            byUid.set(summary.uid, summary);
+  const lower = q.toLowerCase();
+  const wantedFields = SEARCH_GROUPS.filter((group) => fields.includes(group));
+  const hits: Record<SearchGroup, number[]> = { subject: [], body: [], to: [], from: [] };
+  const byUid = new Map<number, MessageSummary>();
+
+  const cached = readCache(sid, email, folder, 'all');
+  const imapFields = wantedFields.filter((group) => group === 'body' || !cached);
+  if (cached) {
+    for (const m of cached) byUid.set(m.uid, m);
+    for (const group of wantedFields) {
+      if (group === 'body') continue;
+      hits[group] = cached.filter((m) => summaryMatches(m, group, lower)).map((m) => m.uid);
+    }
+  }
+
+  if (imapFields.length > 0) {
+    // A body search can run for a long time, so it gets the dedicated search
+    // connection; quick header searches use the main one so they never queue
+    // behind it.
+    const run = imapFields.includes('body') ? withSearchImap : withImap;
+    await run(sid, email, async (client) => {
+      const lock = await openMailbox(client, folder);
+      try {
+        for (const group of imapFields) {
+          hits[group] = (await client.search({ [group]: q }, { uid: true })) || [];
+        }
+        const missing = [...new Set(imapFields.flatMap((group) => hits[group]))].filter(
+          (uid) => !byUid.has(uid),
+        );
+        // Only the newest matches are shown, so only those are fetched.
+        missing.sort((a, b) => b - a).splice(GROUP_LIMIT * imapFields.length);
+        if (missing.length > 0) {
+          for await (const msg of client.fetch(missing, summaryFetchQuery, { uid: true })) {
+            if (isMessageRow(msg)) {
+              const summary = toSummary(msg);
+              byUid.set(summary.uid, summary);
+            }
           }
         }
+      } finally {
+        lock.release();
       }
-      const result = {} as GroupedSearch;
-      for (const group of SEARCH_GROUPS) {
-        result[group] = groups[group]
-          .map((uid) => byUid.get(uid))
-          .filter((m): m is MessageSummary => m !== undefined)
-          .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || b.uid - a.uid);
-      }
-      return result;
-    } finally {
-      lock.release();
-    }
-  });
+    });
+  }
+
+  const groups = assignSearchGroups(hits);
+  const result: Partial<GroupedSearch> = {};
+  for (const group of wantedFields) {
+    result[group] = groups[group]
+      .map((uid) => byUid.get(uid))
+      .filter((m): m is MessageSummary => m !== undefined)
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || b.uid - a.uid);
+  }
+  return result;
 }
