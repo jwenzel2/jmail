@@ -24,9 +24,9 @@ import {
   listMailAccounts,
   updateMailAccount,
 } from '../repositories/mailAccounts.js';
-import { registerDevice, unregisterDevice } from '../repositories/mobileDevices.js';
+import { getDevice, registerDevice, unregisterDevice } from '../repositories/mobileDevices.js';
 import { isPushConfigured } from '../push/fcm.js';
-import { onDevicesChanged } from '../push/mailWatcher.js';
+import { onDevicesChanged, watcherStatus } from '../push/mailWatcher.js';
 import { notifyNewMail } from '../push/notifications.js';
 import { createMobileToken, revokeMobileToken } from '../repositories/mobileTokens.js';
 import {
@@ -40,6 +40,7 @@ import { createSession, saveTokens } from '../repositories/sessions.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const installationParams = z.object({ installationId: z.string().min(8).max(200) });
+const pushStatusQuery = z.object({ installationId: z.string().min(8).max(200).optional() });
 const mobileLoginQuery = z.object({
   redirect_uri: z
     .string()
@@ -65,6 +66,8 @@ export async function mobileRoutes(app: FastifyInstance): Promise<void> {
       'contacts',
       'fcm-devices',
       'mobile-token-renewal',
+      'calendar-reminders',
+      'push-status',
     ],
   }));
 
@@ -191,6 +194,24 @@ export async function mobileRoutes(app: FastifyInstance): Promise<void> {
     await unregisterDevice(req.currentUser!.id, installationId);
     onDevicesChanged();
     return { ok: true };
+  });
+
+  // Explains why push might not arrive: server configuration, whether this
+  // device is registered, and the state of the user's new-mail watcher.
+  app.get('/api/v1/mobile/push-status', { preHandler: requireAuth }, async (req) => {
+    const { installationId } = pushStatusQuery.parse(req.query);
+    const device = installationId ? await getDevice(req.currentUser!.id, installationId) : null;
+    const watcher = watcherStatus(req.currentUser!.id);
+    return {
+      pushConfigured: isPushConfigured(),
+      imapConfigured: Boolean(config.IMAP_HOST),
+      deviceRegistered: device !== null,
+      notificationsEnabled: device?.notificationsEnabled ?? false,
+      deviceUpdatedAt: device?.updatedAt.toISOString() ?? null,
+      watcherActive: watcher.active,
+      lastError: watcher.lastError,
+      lastErrorAt: watcher.lastErrorAt,
+    };
   });
 
   // Sends a test push to the caller's registered devices. Lets you verify the

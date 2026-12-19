@@ -7,7 +7,7 @@ import sanitizeHtml from 'sanitize-html';
  * so we keep <img> tags here and let the client decide whether to load them.
  */
 export function sanitizeEmailHtml(html: string): string {
-  return sanitizeHtml(html, {
+  const sanitized = sanitizeHtml(html, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img',
       'center',
@@ -17,7 +17,16 @@ export function sanitizeEmailHtml(html: string): string {
       's',
       'del',
       'ins',
+      // Newsletters lay themselves out with <style> blocks; without them they
+      // render as an unstyled jumble. CSS cannot run script, and both clients
+      // block its remote loads (web: sandboxed iframe + CSP; Android: no JS and
+      // network blocked until the user loads images).
+      'style',
     ]),
+    // Required to keep <style>; its contents are filtered by stripCssImports.
+    allowVulnerableTags: true,
+    // The default list also drops the text of <style> elements.
+    nonTextTags: ['script', 'textarea', 'option', 'noscript'],
     allowedAttributes: {
       '*': [
         'style',
@@ -45,4 +54,14 @@ export function sanitizeEmailHtml(html: string): string {
       a: sanitizeHtml.simpleTransform('a', { target: '_blank', rel: 'noopener noreferrer nofollow' }),
     },
   });
+  return stripCssImports(sanitized);
+}
+
+/** Removes `@import` rules (remote stylesheets) and `expression()` from <style> blocks. */
+function stripCssImports(html: string): string {
+  return html.replace(
+    /(<style[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_m, open: string, css: string, close: string) =>
+      `${open}${css.replace(/@import\b[^;]*;?/gi, '').replace(/expression\s*\(/gi, 'x(')}${close}`,
+  );
 }

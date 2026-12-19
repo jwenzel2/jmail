@@ -10,6 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { createIcs, parseIcs } from '../calendar/ics.js';
 import { requireAuth } from '../plugins/guards.js';
+import { notifyCalendarChanged } from '../push/notifications.js';
 import {
   createEvent,
   deleteEvent,
@@ -44,6 +45,7 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/calendar/events', async (req, reply) => {
     const event = await createEvent(req.currentUser!.id, calendarEventInputSchema.parse(req.body));
+    notifyCalendarChanged(req.currentUser!.id);
     return reply.code(201).send(event);
   });
 
@@ -55,12 +57,14 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
     calendarEventInputSchema.parse({ ...current, ...patch });
     const event = await updateEvent(req.currentUser!.id, id, patch);
     if (!event) return reply.notFound('event not found');
+    notifyCalendarChanged(req.currentUser!.id);
     return event;
   });
 
   app.delete('/api/calendar/events/:id', async (req, reply) => {
     const { id } = idParams.parse(req.params);
     if (!(await deleteEvent(req.currentUser!.id, id))) return reply.notFound('event not found');
+    notifyCalendarChanged(req.currentUser!.id);
     return { ok: true };
   });
 
@@ -70,6 +74,7 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const event = await stopRecurrenceFrom(req.currentUser!.id, id);
     if (!event) return reply.notFound('event not found');
+    notifyCalendarChanged(req.currentUser!.id);
     return event;
   });
 
@@ -92,6 +97,7 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
     if (!(await setReminderState(req.currentUser!.id, id, action))) {
       return reply.notFound('event not found');
     }
+    notifyCalendarChanged(req.currentUser!.id);
     return { ok: true };
   });
 
@@ -102,6 +108,7 @@ export async function calendarRoutes(app: FastifyInstance): Promise<void> {
       const valid = calendarEventInputSchema.parse(event);
       await upsertImportedEvent(req.currentUser!.id, { ...valid, icalUid: event.icalUid });
     }
+    if (imported.length > 0) notifyCalendarChanged(req.currentUser!.id);
     return { imported: imported.length };
   });
 

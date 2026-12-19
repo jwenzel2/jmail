@@ -71,3 +71,23 @@ export async function listEnabledDevicesForUser(userId: string): Promise<Notifia
 export async function deleteDeviceByToken(fcmToken: string): Promise<void> {
   await pool.query('delete from mobile_devices where fcm_token = $1', [fcmToken]);
 }
+
+/** One of a user's devices by installation id, or null if it isn't registered. */
+export async function getDevice(
+  userId: string,
+  installationId: string,
+): Promise<{ notificationsEnabled: boolean; updatedAt: Date } | null> {
+  const { rows } = await pool.query<{ notificationsEnabled: boolean; updatedAt: Date }>(
+    `select notifications_enabled as "notificationsEnabled", updated_at as "updatedAt"
+       from mobile_devices
+      where user_id = $1 and installation_id = $2`,
+    [userId, installationId],
+  );
+  const row = rows[0];
+  return row
+    ? {
+        notificationsEnabled: Boolean(row.notificationsEnabled),
+        updatedAt: new Date(row.updatedAt),
+      }
+    : null;
+}
