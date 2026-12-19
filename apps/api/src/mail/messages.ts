@@ -1109,3 +1109,73 @@ export async function listMessageUids(
     : await listMessages(sid, email, folder, 1, ALL, filter, 'dateDesc');
   return res.messages.map((m) => m.uid);
 }
+
+/** Search fields, in the order results are grouped. */
+export const SEARCH_GROUPS = ['subject', 'body', 'to', 'from'] as const;
+export type SearchGroup = (typeof SEARCH_GROUPS)[number];
+export type GroupedSearch = Record<SearchGroup, MessageSummary[]>;
+
+/** Most messages returned for each group. */
+const GROUP_LIMIT = 100;
+
+/**
+ * Puts each UID in the first group (in SEARCH_GROUPS order) whose search
+ * matched it, keeping the newest GROUP_LIMIT of each group.
+ */
+export function assignSearchGroups(
+  hits: Record<SearchGroup, number[]>,
+  limit = GROUP_LIMIT,
+): Record<SearchGroup, number[]> {
+  const taken = new Set<number>();
+  const out = {} as Record<SearchGroup, number[]>;
+  for (const group of SEARCH_GROUPS) {
+    const uids = [...new Set(hits[group])].filter((uid) => !taken.has(uid)).sort((a, b) => b - a);
+    out[group] = uids.slice(0, limit);
+    for (const uid of uids) taken.add(uid);
+  }
+  return out;
+}
+
+/**
+ * Searches a folder's subjects, bodies, recipients and senders on the IMAP
+ * server and returns the matches grouped by the field that matched. A message
+ * appears once, in its first matching group.
+ */
+export async function searchMessagesGrouped(
+  sid: string,
+  email: string,
+  folder: string,
+  query: string,
+): Promise<GroupedSearch> {
+  const q = query.trim();
+  return withSearchImap(sid, email, async (client) => {
+    const lock = await openMailbox(client, folder);
+    try {
+      const hits = {} as Record<SearchGroup, number[]>;
+      for (const group of SEARCH_GROUPS) {
+        hits[group] = (await client.search({ [group]: q }, { uid: true })) || [];
+      }
+      const groups = assignSearchGroups(hits);
+      const wanted = SEARCH_GROUPS.flatMap((group) => groups[group]);
+      const byUid = new Map<number, MessageSummary>();
+      if (wanted.length > 0) {
+        for await (const msg of client.fetch(wanted, summaryFetchQuery, { uid: true })) {
+          if (isMessageRow(msg)) {
+            const summary = toSummary(msg);
+            byUid.set(summary.uid, summary);
+          }
+        }
+      }
+      const result = {} as GroupedSearch;
+      for (const group of SEARCH_GROUPS) {
+        result[group] = groups[group]
+          .map((uid) => byUid.get(uid))
+          .filter((m): m is MessageSummary => m !== undefined)
+          .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || b.uid - a.uid);
+      }
+      return result;
+    } finally {
+      lock.release();
+    }
+  });
+}
