@@ -4,6 +4,7 @@ vi.mock('../config.js', () => ({ config: { IMAP_HOST: 'imap.test' } }));
 vi.mock('./fcm.js', () => ({ isPushConfigured: () => false }));
 vi.mock('./notifications.js', () => ({ notifyNewMail: vi.fn() }));
 vi.mock('../db.js', () => ({ pool: { query: vi.fn() } }));
+vi.mock('../mail/messages.js', () => ({ invalidateFolderCache: vi.fn() }));
 vi.mock('../mail/imapPool.js', () => ({
   openMailbox: vi.fn(),
   watchInbox: vi.fn(),

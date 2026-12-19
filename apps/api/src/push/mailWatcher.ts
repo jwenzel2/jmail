@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { config } from '../config.js';
 import { pool } from '../db.js';
 import { openMailbox, watchInbox, withImap } from '../mail/imapPool.js';
+import { invalidateFolderCache } from '../mail/messages.js';
 import { getValidAccessToken } from '../services/tokens.js';
 import { isPushConfigured } from './fcm.js';
 import { notifyNewMail } from './notifications.js';
@@ -183,7 +184,12 @@ async function startUserWatch(userId: string): Promise<void> {
       stopped: false,
     };
     watcher.unsubscribe = watchInbox(session.sid, session.email, (added) => {
-      if (added > 0 && !watcher.stopped) void drain(userId, watcher);
+      if (added > 0 && !watcher.stopped) {
+        // The phone has no event stream to bust the listing cache the way a web
+        // tab does, so do it here: the app's next refresh then shows the mail.
+        invalidateFolderCache(watcher.sid, watcher.email);
+        void drain(userId, watcher);
+      }
     });
     watchers.set(userId, watcher);
     lastErrors.delete(userId);
@@ -224,7 +230,12 @@ async function refreshWatchers(): Promise<void> {
         // before unsubscribing so a live shared watch keeps its connection.
         const previous = watcher.unsubscribe;
         watcher.unsubscribe = watchInbox(watcher.sid, watcher.email, (added) => {
-          if (added > 0 && !watcher.stopped) void drain(userId, watcher);
+          if (added > 0 && !watcher.stopped) {
+            // The phone has no event stream to bust the listing cache the way a web
+            // tab does, so do it here: the app's next refresh then shows the mail.
+            invalidateFolderCache(watcher.sid, watcher.email);
+            void drain(userId, watcher);
+          }
         });
         previous();
         // Catch anything missed while the subscription was down.

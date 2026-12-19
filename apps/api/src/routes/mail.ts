@@ -30,6 +30,12 @@ const listQuerySchema = z.object({
   pageSize: z.coerce.number().int().positive().max(200).default(50),
   filter: messageListFilterSchema.default('all'),
   sort: messageListSortSchema.default('dateDesc'),
+  /**
+   * '1' skips the cached listing. Clients without the new-mail event stream
+   * (the Android app) send it on an explicit refresh, so mail that arrived
+   * within the cache lifetime shows up.
+   */
+  refresh: z.literal('1').optional(),
 });
 
 const emptyFolderSchema = z.object({ role: z.enum(['trash', 'junk']) });
@@ -97,7 +103,8 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/mail/messages', async (req) => {
     const { sid, email } = authed(req);
-    const { folder, page, pageSize, filter, sort } = listQuerySchema.parse(req.query);
+    const { folder, page, pageSize, filter, sort, refresh } = listQuerySchema.parse(req.query);
+    if (refresh) invalidateFolderCache(sid, email);
     return listMessages(sid, email, folder, page, pageSize, filter, sort);
   });
 
