@@ -175,6 +175,16 @@ mechanism. Inspect the effective Postfix configuration with:
 postconf -n | grep -E 'smtpd_sasl|smtpd_relay|smtpd_recipient'
 ```
 
+If sending fails with `authentication failed: Invalid base64 data` while reading mail works, the
+access token is longer than Postfix's `line_length_limit` (default 2048). Postfix splits the
+`AUTH XOAUTH2` line, so Dovecot receives truncated base64. Extra token claims, such as the
+`jmail_admin` role mapper, can push a Keycloak token past that limit. Raise the limit:
+
+```bash
+postconf -e line_length_limit=16384
+systemctl reload postfix
+```
+
 If jmail reports `unable to verify the first certificate`, configure Dovecot and Postfix with the
 certificate's full chain, not only the leaf certificate. With Let's Encrypt this is normally:
 
