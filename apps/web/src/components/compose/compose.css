@@ -1,8 +1,58 @@
 /* Inline images in the compose editor and signature editor. */
 .jmail-compose-editor img {
   max-width: 100%;
-  height: auto;
+  display: block;
 }
-.jmail-compose-editor img.ProseMirror-selectednode {
+
+/* Resizable images: the handles show on hover and while the image is selected. */
+.jmail-compose-editor [data-resize-container] {
+  max-width: 100%;
+  vertical-align: bottom;
+}
+.jmail-compose-editor [data-resize-wrapper] {
+  max-width: 100%;
+}
+.jmail-compose-editor [data-resize-container].ProseMirror-selectednode [data-resize-wrapper],
+.jmail-compose-editor [data-resize-container][data-resize-state='true'] [data-resize-wrapper] {
   outline: 2px solid var(--mantine-primary-color-filled);
+}
+.jmail-compose-editor [data-resize-handle] {
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.jmail-compose-editor [data-resize-container]:hover [data-resize-handle],
+.jmail-compose-editor [data-resize-container].ProseMirror-selectednode [data-resize-handle],
+.jmail-compose-editor [data-resize-container][data-resize-state='true'] [data-resize-handle] {
+  opacity: 1;
+}
+/* Edges: thin strips along the sides. */
+.jmail-compose-editor [data-resize-handle='left'],
+.jmail-compose-editor [data-resize-handle='right'] {
+  width: 8px;
+  cursor: ew-resize;
+}
+.jmail-compose-editor [data-resize-handle='left'] {
+  left: -4px !important;
+}
+.jmail-compose-editor [data-resize-handle='right'] {
+  right: -4px !important;
+}
+/* Corners: small squares. */
+.jmail-compose-editor [data-resize-handle$='-left'],
+.jmail-compose-editor [data-resize-handle$='-right'] {
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  background: var(--mantine-color-body);
+  border: 2px solid var(--mantine-primary-color-filled);
+  border-radius: 2px;
+}
+.jmail-compose-editor [data-resize-handle='top-left'],
+.jmail-compose-editor [data-resize-handle='bottom-right'] {
+  cursor: nwse-resize;
+}
+.jmail-compose-editor [data-resize-handle='top-right'],
+.jmail-compose-editor [data-resize-handle='bottom-left'] {
+  cursor: nesw-resize;
 }

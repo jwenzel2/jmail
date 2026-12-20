@@ -65,22 +65,38 @@ export function useComposeEditor({
       Highlight.configure({ multicolor: false }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Placeholder.configure({ placeholder: placeholder ?? '' }),
-      getUploadImageExtension(Image.configure({ inline: true, allowBase64: true }), {
-        onImageUpload: async (file: File) => {
-          if (file.size > MAX_INLINE_IMAGE_BYTES) throw new ImageTooLargeError();
-          return { src: await readFileDataUrl(file), alt: file.name };
+      getUploadImageExtension(
+        Image.configure({
+          inline: true,
+          allowBase64: true,
+          // Drag a corner or edge to resize; the size is saved as width/height.
+          resize: {
+            enabled: true,
+            directions: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'right'],
+            minWidth: 32,
+            minHeight: 32,
+            alwaysPreserveAspectRatio: true,
+          },
+          // Mail clients that cap image width (phones) keep the proportions.
+          HTMLAttributes: { style: 'max-width: 100%; height: auto;' },
+        }),
+        {
+          onImageUpload: async (file: File) => {
+            if (file.size > MAX_INLINE_IMAGE_BYTES) throw new ImageTooLargeError();
+            return { src: await readFileDataUrl(file), alt: file.name };
+          },
+          onImageUploadError: (file: File, error: unknown) => {
+            if (error instanceof ImageTooLargeError && onAttachRef.current) {
+              onAttachRef.current([file]);
+              notifications.show({
+                message: `${file.name} is large, so it was attached instead of shown inline.`,
+              });
+              return;
+            }
+            notifications.show({ color: 'red', message: `Could not insert ${file.name}.` });
+          },
         },
-        onImageUploadError: (file: File, error: unknown) => {
-          if (error instanceof ImageTooLargeError && onAttachRef.current) {
-            onAttachRef.current([file]);
-            notifications.show({
-              message: `${file.name} is large, so it was attached instead of shown inline.`,
-            });
-            return;
-          }
-          notifications.show({ color: 'red', message: `Could not insert ${file.name}.` });
-        },
-      }),
+      ),
     ],
     content,
     editorProps: {
