@@ -5,6 +5,8 @@ import type {
   MessageListFilter,
   MessageListResponse,
   MessageListSort,
+  SaveDraft,
+  SaveDraftResponse,
   SendMessage,
   SpamReportResult,
 } from '@jmail/shared';
@@ -55,6 +57,12 @@ export const applyAction = (action: MessageAction) =>
 
 export const sendMessage = (msg: SendMessage) =>
   apiSend<{ messageId?: string }>('POST', '/api/mail/send', msg);
+
+export const saveDraft = (draft: SaveDraft) =>
+  apiSend<SaveDraftResponse>('POST', '/api/mail/drafts', draft);
+
+export const deleteDraft = (uid: number) =>
+  apiSend<{ ok: true }>('DELETE', `/api/mail/drafts/${uid}`);
 
 export const attachmentUrl = (folder: string, uid: number, partId: string) =>
   `/api/mail/message/${enc(folder)}/${uid}/attachment/${enc(partId)}`;

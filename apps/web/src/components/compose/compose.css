@@ -1,0 +1,8 @@
+/* Inline images in the compose editor and signature editor. */
+.jmail-compose-editor img {
+  max-width: 100%;
+  height: auto;
+}
+.jmail-compose-editor img.ProseMirror-selectednode {
+  outline: 2px solid var(--mantine-primary-color-filled);
+}

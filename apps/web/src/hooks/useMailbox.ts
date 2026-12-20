@@ -4,53 +4,25 @@ import type {
   MessageDetail,
   MessageListFilter,
   MessageListSort,
-  UserPrefs,
 } from '@jmail/shared';
 import { modals } from '@mantine/modals';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as mailApi from '../api/mail';
-import { EMPTY_DRAFT, type ComposeDraft } from '../components/ComposeModal';
 import type { RowAction } from '../components/MessageList';
-import { newMessageBody, respondBody } from '../utils/compose';
-import { formatAddressFull, formatFullDate, type DateDisplayPrefs } from '../utils/format';
+import {
+  EMPTY_DRAFT,
+  forwardDraft,
+  newDraft,
+  replyDraft,
+  type ComposeDraft,
+} from '../utils/compose';
+import { draftFromMessage } from '../utils/composeDom';
 import { openMessagePopup } from '../utils/windows';
 import { useFolders, useMessage, useMessageAction, useMessages, useSearch } from './useMail';
 import { usePrefs, usePrefsLoaded } from './usePrefs';
-
-function quote(m: MessageDetail, dates: DateDisplayPrefs): string {
-  const intro = `On ${formatFullDate(m.date, dates)}, ${m.from.map(formatAddressFull).join(', ')} wrote:`;
-  const quoted = (m.text ?? '')
-    .split('\n')
-    .map((l) => `> ${l}`)
-    .join('\n');
-  return `${intro}\n${quoted}`;
-}
-
-function replyDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
-  return {
-    to: m.replyTo.length
-      ? m.replyTo.map((a) => a.address).join(', ')
-      : m.from.map((a) => a.address).join(', '),
-    cc: '',
-    subject: m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`,
-    body: respondBody(quote(m, prefs.appearance), prefs.compose),
-    inReplyToUid: m.uid,
-    inReplyToFolder: m.folder,
-  };
-}
-
-function forwardDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
-  return {
-    ...EMPTY_DRAFT,
-    subject: m.subject.startsWith('Fwd:') ? m.subject : `Fwd: ${m.subject}`,
-    body: respondBody(
-      `---------- Forwarded message ----------\n${quote(m, prefs.appearance)}`,
-      prefs.compose,
-    ),
-  };
-}
+import { useSession } from './useSession';
 
 /**
  * Centralizes all mailbox state and actions (folder/search/filter/sort/paging,
@@ -59,6 +31,7 @@ function forwardDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
  */
 export function useMailbox() {
   const prefs = usePrefs();
+  const selfEmail = useSession().user?.email ?? '';
   const prefsLoaded = usePrefsLoaded();
   const [params, setParams] = useSearchParams();
   const [folder, setFolder] = useState('INBOX');
@@ -126,7 +99,7 @@ export function useMailbox() {
     if (!recipient) return;
     setCompose({
       opened: true,
-      draft: { ...EMPTY_DRAFT, to: recipient, body: newMessageBody(prefs.compose) },
+      draft: newDraft(prefs.compose, [recipient]),
     });
     setParams({}, { replace: true });
   }, [params, setParams, prefs.compose]);
@@ -189,9 +162,13 @@ export function useMailbox() {
 
   const openCompose = (draft: ComposeDraft) => setCompose({ opened: true, draft });
   const closeCompose = () => setCompose((c) => ({ ...c, opened: false }));
-  const openNewCompose = () => openCompose({ ...EMPTY_DRAFT, body: newMessageBody(prefs.compose) });
-  const openReply = (m: MessageDetail) => openCompose(replyDraft(m, prefs));
+  /** Shows the compose window again with what it already holds (undo send). */
+  const reopenCompose = () => setCompose((c) => ({ ...c, opened: true }));
+  const openNewCompose = () => openCompose(newDraft(prefs.compose));
+  const openReply = (m: MessageDetail) => openCompose(replyDraft(m, prefs, selfEmail, false));
+  const openReplyAll = (m: MessageDetail) => openCompose(replyDraft(m, prefs, selfEmail, true));
   const openForward = (m: MessageDetail) => openCompose(forwardDraft(m, prefs));
+  const openDraft = (m: MessageDetail) => openCompose(draftFromMessage(m, prefs));
 
   /** Runs `run` now, or after confirmation when "Confirm before deleting" is on. */
   const confirmDelete = (count: number, run: () => void) => {
@@ -348,8 +325,12 @@ export function useMailbox() {
     openCompose,
     openNewCompose,
     closeCompose,
+    reopenCompose,
     openReply,
+    openReplyAll,
     openForward,
+    openDraft,
+    isDraftsFolder: currentFolderRole === 'drafts',
 
     // single-message actions
     onRowAction,

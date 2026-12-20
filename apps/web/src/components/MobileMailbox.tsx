@@ -11,7 +11,7 @@ import {
 } from '@mantine/core';
 import { IconArrowLeft, IconMenu2, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
-import { ComposeModal } from './ComposeModal';
+import { ComposeWindow } from './compose/ComposeWindow';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
@@ -44,7 +44,11 @@ export function MobileMailbox() {
             bg="var(--mantine-color-body)"
             style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
           >
-            <ActionIcon variant="subtle" aria-label="Back to list" onClick={() => setSelectedUid(null)}>
+            <ActionIcon
+              variant="subtle"
+              aria-label="Back to list"
+              onClick={() => setSelectedUid(null)}
+            >
               <IconArrowLeft size={20} />
             </ActionIcon>
             <Text size="sm" fw={600} truncate>
@@ -62,7 +66,9 @@ export function MobileMailbox() {
                 message={mb.message.data}
                 isJunk={mb.currentFolderRole === 'junk'}
                 onReply={mb.openReply}
+                onReplyAll={mb.openReplyAll}
                 onForward={mb.openForward}
+                onEditDraft={mb.isDraftsFolder ? mb.openDraft : undefined}
                 onDelete={mb.onDelete}
                 onMarkSpam={mb.onMarkSpam}
                 onNotSpam={mb.onNotSpam}
@@ -102,11 +108,7 @@ export function MobileMailbox() {
                 onChange={(e) => mb.setSearchInput(e.currentTarget.value)}
               />
             </form>
-            <ActionIcon
-              variant="filled"
-              aria-label="Compose"
-              onClick={() => mb.openNewCompose()}
-            >
+            <ActionIcon variant="filled" aria-label="Compose" onClick={() => mb.openNewCompose()}>
               <IconPencil size={18} />
             </ActionIcon>
           </Group>
@@ -165,7 +167,12 @@ export function MobileMailbox() {
         />
       </Drawer>
 
-      <ComposeModal opened={mb.compose.opened} draft={mb.compose.draft} onClose={mb.closeCompose} />
+      <ComposeWindow
+        opened={mb.compose.opened}
+        draft={mb.compose.draft}
+        onClose={mb.closeCompose}
+        onReopen={mb.reopenCompose}
+      />
     </Flex>
   );
 }

@@ -20,6 +20,7 @@ import {
 import { useDebouncedCallback } from '@mantine/hooks';
 import { IconBell, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { SignatureEditor } from '../components/compose/SignatureEditor';
 import { NotificationSettings } from '../components/settings/NotificationSettings';
 import { usePrefs, usePrefsLoaded, useUpdatePrefs } from '../hooks/usePrefs';
 import { formatDate, formatTime } from '../utils/format';
@@ -263,17 +264,48 @@ function ComposeSettings({
           value={c.displayName}
           onSave={(displayName) => update({ compose: { displayName } })}
         />
-        <DebouncedText
-          multiline
-          label="Signature"
-          description='Added below a "-- " line in new messages.'
-          value={c.signature}
-          onSave={(signature) => update({ compose: { signature } })}
+        <SignatureEditor
+          signature={c.signature}
+          signatureHtml={c.signatureHtml}
+          onSave={(value) => update({ compose: value })}
         />
         <Switch
           label="Add signature to replies and forwards"
           checked={c.signatureOnReply}
           onChange={(e) => update({ compose: { signatureOnReply: e.currentTarget.checked } })}
+        />
+      </Section>
+      <Section title="Writing">
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>
+            Compose messages in
+          </Text>
+          <SegmentedControl
+            w="fit-content"
+            value={c.format}
+            onChange={(v) => update({ compose: { format: v as 'html' | 'text' } })}
+            data={[
+              { value: 'html', label: 'Formatted text' },
+              { value: 'text', label: 'Plain text' },
+            ]}
+          />
+        </Stack>
+        <Select
+          label="Undo send"
+          description="How long you can take back a message after pressing Send."
+          w={260}
+          allowDeselect={false}
+          value={String(c.undoSendSeconds)}
+          onChange={(v) =>
+            v && update({ compose: { undoSendSeconds: Number(v) as 0 | 5 | 10 | 20 | 30 } })
+          }
+          data={[
+            { value: '0', label: 'Off (send immediately)' },
+            { value: '5', label: '5 seconds' },
+            { value: '10', label: '10 seconds' },
+            { value: '20', label: '20 seconds' },
+            { value: '30', label: '30 seconds' },
+          ]}
         />
       </Section>
       <Section title="Replying">

@@ -17,12 +17,14 @@ import {
 } from '@mantine/core';
 import {
   IconArrowBackUp,
+  IconArrowBackUpDouble,
   IconArrowForwardUp,
   IconDownload,
   IconExternalLink,
   IconMailCheck,
   IconMenu2,
   IconPaperclip,
+  IconPencil,
   IconPhoto,
   IconShieldX,
   IconSourceCode,
@@ -33,20 +35,17 @@ import { attachmentUrl, messageSourceUrl, messageWindowUrl } from '../api/mail';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { usePrefs } from '../hooks/usePrefs';
 import { formatAddressFull, formatBytes } from '../utils/format';
+import { buildSrcDoc } from '../utils/messageFrame';
 import { hasRemoteContent } from '../utils/remoteContent';
 import { openMessagePopup } from '../utils/windows';
-
-function buildSrcDoc(html: string, allowImages: boolean): string {
-  const imgSrc = allowImages ? 'img-src http: https: data: cid:;' : 'img-src data:;';
-  const csp = `default-src 'none'; ${imgSrc} style-src 'unsafe-inline'; font-src data:;`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>body{font-family:system-ui,sans-serif;margin:8px;color:#222;word-wrap:break-word}img{max-width:100%}a{color:#2f6fed}</style></head><body>${html}</body></html>`;
-}
 
 export function MessageView({
   message,
   isJunk,
   onReply,
+  onReplyAll,
   onForward,
+  onEditDraft,
   onDelete,
   onMarkSpam,
   onNotSpam,
@@ -55,7 +54,10 @@ export function MessageView({
   message: MessageDetail;
   isJunk: boolean;
   onReply: (m: MessageDetail) => void;
+  onReplyAll?: (m: MessageDetail) => void;
   onForward: (m: MessageDetail) => void;
+  /** Set in the Drafts folder: continue editing the draft. */
+  onEditDraft?: (m: MessageDetail) => void;
   onDelete: (m: MessageDetail) => void;
   onMarkSpam: (m: MessageDetail) => void;
   onNotSpam: (m: MessageDetail) => void;
@@ -81,6 +83,15 @@ export function MessageView({
             {message.subject || '(no subject)'}
           </Title>
           <Group gap={4} wrap="nowrap">
+            {!standalone && onEditDraft ? (
+              <Button
+                size="xs"
+                leftSection={<IconPencil size={14} />}
+                onClick={() => onEditDraft(message)}
+              >
+                Edit draft
+              </Button>
+            ) : null}
             {!standalone ? (
               <>
                 <Tooltip label="Reply">
@@ -88,6 +99,13 @@ export function MessageView({
                     <IconArrowBackUp size={18} />
                   </ActionIcon>
                 </Tooltip>
+                {onReplyAll && message.to.length + message.cc.length > 1 ? (
+                  <Tooltip label="Reply all">
+                    <ActionIcon variant="subtle" onClick={() => onReplyAll(message)}>
+                      <IconArrowBackUpDouble size={18} />
+                    </ActionIcon>
+                  </Tooltip>
+                ) : null}
                 <Tooltip label="Forward">
                   <ActionIcon variant="subtle" onClick={() => onForward(message)}>
                     <IconArrowForwardUp size={18} />

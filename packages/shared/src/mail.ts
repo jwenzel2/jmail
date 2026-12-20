@@ -117,6 +117,9 @@ export const messageDetailSchema = z.object({
   /** Original RFC 5322 header block exactly as received. */
   rawHeaders: z.string(),
   attachments: z.array(attachmentMetaSchema),
+  /** In-Reply-To / References headers, so a resumed draft stays in its thread. */
+  inReplyTo: z.string().nullable().optional(),
+  references: z.string().nullable().optional(),
 });
 export type MessageDetail = z.infer<typeof messageDetailSchema>;
 
@@ -132,12 +135,9 @@ export const sendAttachmentSchema = z.object({
 });
 export type SendAttachment = z.infer<typeof sendAttachmentSchema>;
 
-/** Compose / send payload. */
-export const sendMessageSchema = z.object({
-  to: z.array(z.string().email()).min(1),
-  cc: z.array(z.string().email()).default([]),
-  bcc: z.array(z.string().email()).default([]),
+const composeFields = {
   subject: z.string().default(''),
+  /** Plain-text body. With `html` set and this empty, the server derives it from the HTML. */
   text: z.string().default(''),
   html: z.string().nullable().default(null),
   attachments: z
@@ -153,8 +153,41 @@ export const sendMessageSchema = z.object({
   /** UID + folder of the message being replied to / forwarded, for threading headers. */
   inReplyToUid: z.number().int().positive().nullable().default(null),
   inReplyToFolder: z.string().nullable().default(null),
+  /**
+   * Threading headers carried over from a saved draft, used when the original
+   * message is no longer addressed by UID. Ignored when inReplyToUid is set.
+   */
+  inReplyToMessageId: z.string().max(998).nullable().default(null),
+  references: z.string().max(8000).nullable().default(null),
+  /** UID of the draft (in the Drafts folder) this message replaces; deleted after send/save. */
+  draftUid: z.number().int().positive().nullable().default(null),
+};
+
+/** Compose / send payload. */
+export const sendMessageSchema = z.object({
+  to: z.array(z.string().email()).min(1),
+  cc: z.array(z.string().email()).default([]),
+  bcc: z.array(z.string().email()).default([]),
+  ...composeFields,
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
+
+/** Draft payload: like a message, but recipients may be missing or unfinished. */
+const draftRecipients = z.array(z.string().trim().min(1).max(320)).max(500).default([]);
+export const saveDraftSchema = z.object({
+  to: draftRecipients,
+  cc: draftRecipients,
+  bcc: draftRecipients,
+  ...composeFields,
+});
+export type SaveDraft = z.infer<typeof saveDraftSchema>;
+
+export const saveDraftResponseSchema = z.object({
+  folder: z.string(),
+  /** UID of the saved draft, or null if the server could not report it. */
+  uid: z.number().int().positive().nullable(),
+});
+export type SaveDraftResponse = z.infer<typeof saveDraftResponseSchema>;
 
 /** Bulk message action (mark read, flag, move, delete). */
 export const messageActionSchema = z.object({

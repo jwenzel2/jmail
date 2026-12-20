@@ -11,7 +11,7 @@ import {
 } from '@mantine/core';
 import { IconArrowLeft, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
-import { ComposeModal } from './ComposeModal';
+import { ComposeWindow } from './compose/ComposeWindow';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
@@ -210,7 +210,9 @@ export function Mailbox() {
                   message={mb.message.data}
                   isJunk={mb.currentFolderRole === 'junk'}
                   onReply={mb.openReply}
+                  onReplyAll={mb.openReplyAll}
                   onForward={mb.openForward}
+                  onEditDraft={mb.isDraftsFolder ? mb.openDraft : undefined}
                   onDelete={mb.onDelete}
                   onMarkSpam={mb.onMarkSpam}
                   onNotSpam={mb.onNotSpam}
@@ -225,7 +227,12 @@ export function Mailbox() {
         ) : null}
       </Flex>
 
-      <ComposeModal opened={compose.opened} draft={compose.draft} onClose={mb.closeCompose} />
+      <ComposeWindow
+        opened={compose.opened}
+        draft={compose.draft}
+        onClose={mb.closeCompose}
+        onReopen={mb.reopenCompose}
+      />
     </Flex>
   );
 }

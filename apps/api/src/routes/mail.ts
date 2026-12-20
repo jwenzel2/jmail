@@ -3,6 +3,7 @@ import {
   messageActionSchema,
   messageListFilterSchema,
   messageListSortSchema,
+  saveDraftSchema,
   sendMessageSchema,
 } from '@jmail/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -24,7 +25,7 @@ import {
   streamAttachment,
 } from '../mail/messages.js';
 import { pipeline } from 'node:stream/promises';
-import { sendMessage } from '../mail/smtp.js';
+import { deleteDraft, NoDraftsFolderError, saveDraft, sendMessage } from '../mail/smtp.js';
 import { listContacts } from '../repositories/contacts.js';
 
 const listQuerySchema = z.object({
@@ -79,6 +80,8 @@ const uidsQuerySchema = z.object({
 const attachmentParamsSchema = messageParamsSchema.extend({
   partId: z.string().min(1),
 });
+
+const draftParamsSchema = z.object({ uid: z.coerce.number().int().positive() });
 
 const SEND_BODY_LIMIT_BYTES = Math.ceil(MAX_SEND_ATTACHMENTS_BYTES * 2);
 
@@ -244,6 +247,38 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
         message: smtpMessage(err),
       });
     }
+  });
+
+  // Saves (or replaces) a draft in the Drafts folder.
+  app.post('/api/mail/drafts', { bodyLimit: SEND_BODY_LIMIT_BYTES }, async (req, reply) => {
+    const { sid } = authed(req);
+    const user = req.currentUser as NonNullable<typeof req.currentUser>;
+    const parsed = saveDraftSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'invalid_draft',
+        message: parsed.error.issues[0]?.message ?? 'Draft payload is invalid.',
+      });
+    }
+    try {
+      return await saveDraft(sid, user, parsed.data);
+    } catch (err) {
+      if (err instanceof NoDraftsFolderError) {
+        return reply.code(409).send({
+          error: 'no_drafts_folder',
+          message: 'This mailbox has no Drafts folder, so drafts cannot be saved.',
+        });
+      }
+      req.log.error({ err }, 'failed to save draft');
+      return reply.code(502).send({ error: 'draft_save_failed', message: 'Failed to save draft.' });
+    }
+  });
+
+  app.delete('/api/mail/drafts/:uid', async (req) => {
+    const { sid } = authed(req);
+    const { uid } = draftParamsSchema.parse(req.params);
+    await deleteDraft(sid, req.currentUser as NonNullable<typeof req.currentUser>, uid);
+    return { ok: true };
   });
 
   // Server-Sent Events stream for real-time new-mail notifications.

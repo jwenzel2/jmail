@@ -75,6 +75,14 @@ export const composePrefsSchema = z.object({
   signatureOnReply: z.boolean().default(true),
   /** Where the reply text goes relative to the quoted original. */
   replyPosition: z.enum(['above', 'below']).default('above'),
+  /** Formatted signature; empty means use the plain `signature`. */
+  signatureHtml: z.string().max(50000).default(''),
+  /** Whether new messages start as formatted (HTML) or plain text. */
+  format: z.enum(['html', 'text']).default('html'),
+  /** Seconds a sent message can still be undone; 0 sends immediately. */
+  undoSendSeconds: z
+    .union([z.literal(0), z.literal(5), z.literal(10), z.literal(20), z.literal(30)])
+    .default(5),
 });
 
 export const notificationPrefsSchema = z.object({

@@ -794,6 +794,10 @@ export async function getMessage(
         text: parsed.text ?? null,
         rawHeaders: extractRawHeaders(msg.source),
         attachments: collectAttachments(msg.bodyStructure),
+        inReplyTo: parsed.inReplyTo ?? null,
+        references: Array.isArray(parsed.references)
+          ? parsed.references.join(' ')
+          : (parsed.references ?? null),
       } satisfies MessageDetail;
     } finally {
       lock.release();
