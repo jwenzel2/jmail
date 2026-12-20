@@ -648,7 +648,7 @@ function RejectedMessages({ refetchInterval }: { refetchInterval: number | false
 }
 
 export function AdminSpamPage() {
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const refetchInterval = autoRefresh ? REFRESH_MS : false;
   const status = useQuery({
     queryKey: ['rspamdStatus'],
