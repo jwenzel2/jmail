@@ -18,10 +18,12 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
-import { IconBell, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
+import { IconAt, IconBell, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { SignatureEditor } from '../components/compose/SignatureEditor';
+import { AliasSettings } from '../components/settings/AliasSettings';
 import { NotificationSettings } from '../components/settings/NotificationSettings';
+import { useMyAliases } from '../hooks/useAliases';
 import { usePrefs, usePrefsLoaded, useUpdatePrefs } from '../hooks/usePrefs';
 import { formatDate, formatTime } from '../utils/format';
 
@@ -332,6 +334,7 @@ export function SettingsPage() {
   const prefs = usePrefs();
   const loaded = usePrefsLoaded();
   const update = useUpdatePrefs();
+  const aliases = useMyAliases().data;
 
   return (
     <Container py="lg" size="sm">
@@ -351,6 +354,11 @@ export function SettingsPage() {
             <Tabs.Tab value="notifications" leftSection={<IconBell size={16} />}>
               Notifications
             </Tabs.Tab>
+            {aliases?.available ? (
+              <Tabs.Tab value="aliases" leftSection={<IconAt size={16} />}>
+                Aliases
+              </Tabs.Tab>
+            ) : null}
           </Tabs.List>
           {loaded ? (
             <>
@@ -366,6 +374,11 @@ export function SettingsPage() {
               <Tabs.Panel value="notifications">
                 <NotificationSettings prefs={prefs} update={update} />
               </Tabs.Panel>
+              {aliases?.available ? (
+                <Tabs.Panel value="aliases">
+                  <AliasSettings data={aliases} />
+                </Tabs.Panel>
+              ) : null}
             </>
           ) : (
             <Text c="dimmed">Loading your settings…</Text>

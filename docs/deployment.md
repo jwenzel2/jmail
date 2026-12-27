@@ -409,6 +409,55 @@ second submission as already learned.
 If you are migrating from SpamAssassin, remove the old `jmail-agent` service, its sudoers file, and
 the SpamAssassin IMAPSieve rules from Dovecot.
 
+## Mail aliases (optional)
+
+If Postfix looks up `virtual_alias_maps` in a PostgreSQL `public.aliases` table, jmail can manage it:
+users under **Settings → Aliases**, admins under **Aliases** in the account menu. The table is
+expected to look like this, and jmail doesn't create or migrate it:
+
+```sql
+CREATE TABLE public.aliases (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (source, destination)
+);
+```
+
+Give jmail its own role with access to that table only (run as the PostgreSQL administrator, for
+example `sudo -u postgres psql mailrouting`):
+
+```sql
+CREATE ROLE jmail_aliases LOGIN PASSWORD 'replace-with-a-strong-password';
+GRANT CONNECT ON DATABASE mailrouting TO jmail_aliases;
+GRANT USAGE ON SCHEMA public TO jmail_aliases;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.aliases TO jmail_aliases;
+```
+
+If the database is on another host, also allow the role in its `pg_hba.conf`. Then add to
+`/etc/jmail/api.env` and restart `jmail-api.service`:
+
+```dotenv
+ALIASES_DATABASE_URL=postgres://jmail_aliases:replace-with-a-strong-password@127.0.0.1:5432/mailrouting
+ALIAS_DOMAINS=example.com
+# ALIAS_RESERVED=billing,carol@example.com
+```
+
+A user's aliases are the rows whose `destination` is their own address. Users can add, turn on or
+off, and delete those; they can't choose another destination. Admins can set any source and
+destination, including `@example.com` catch-alls. All changes are in the audit log.
+
+Postfix consults aliases before mailboxes, so an alias for someone else's address would divert
+their mail. Users therefore can't claim an address that belongs to a jmail user, that appears
+anywhere in the alias table, or that is a role address such as `postmaster` or `admin`. **jmail
+only knows about users who have signed in at least once.** List other mailboxes in `ALIAS_RESERVED`,
+as full addresses or as local parts that apply to every domain.
+
+Users can turn an alias back on after an admin turns it off. To withdraw one for good, delete it
+and add the address to `ALIAS_RESERVED`.
+
 ## Mailbox troubleshooting
 
 Successful browser login only confirms that jmail can authenticate with Keycloak. Loading folders

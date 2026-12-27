@@ -150,6 +150,9 @@ export function AppLayout({ user, children }: { user: CurrentUser; children: Rea
               <Menu.Label>{user.email}</Menu.Label>
               {user.isAdmin ? (
                 <>
+                  <Menu.Item component={Link} to="/admin/aliases">
+                    Aliases
+                  </Menu.Item>
                   <Menu.Item component={Link} to="/admin/branding">
                     Branding
                   </Menu.Item>

@@ -1,4 +1,5 @@
 export * from './admin.js';
+export * from './aliases.js';
 export * from './auth.js';
 export * from './branding.js';
 export * from './calendar.js';

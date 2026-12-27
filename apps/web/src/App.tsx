@@ -21,6 +21,9 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then(named('Setti
 const MessageWindowPage = lazy(() =>
   import('./pages/MessageWindowPage').then(named('MessageWindowPage')),
 );
+const AdminAliasesPage = lazy(() =>
+  import('./pages/admin/AdminAliasesPage').then(named('AdminAliasesPage')),
+);
 const AdminAuditPage = lazy(() =>
   import('./pages/admin/AdminAuditPage').then(named('AdminAuditPage')),
 );
@@ -69,6 +72,7 @@ export function App() {
                 {user.isAdmin ? (
                   <>
                     <Route path="/admin/spam" element={<AdminSpamPage />} />
+                    <Route path="/admin/aliases" element={<AdminAliasesPage />} />
                     <Route path="/admin/branding" element={<AdminBrandingPage />} />
                     <Route path="/admin/audit" element={<AdminAuditPage />} />
                   </>

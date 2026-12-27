@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { config, isProd } from './config.js';
 import { sessionPlugin } from './plugins/session.js';
 import { adminRoutes } from './routes/admin.js';
+import { adminAliasRoutes, aliasRoutes } from './routes/aliases.js';
 import { authRoutes } from './routes/auth.js';
 import { brandingRoutes } from './routes/branding.js';
 import { calendarRoutes } from './routes/calendar.js';
@@ -74,7 +75,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   await app.register(mobileRoutes);
   await app.register(prefsRoutes);
   await app.register(soundRoutes);
+  await app.register(aliasRoutes);
   await app.register(adminRoutes);
+  await app.register(adminAliasRoutes);
 
   return app;
 }

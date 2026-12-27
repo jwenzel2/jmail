@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { closePool } from './db.js';
+import { closeAliasPool } from './repositories/aliases.js';
 import { startMailWatchers, stopMailWatchers } from './push/mailWatcher.js';
 import { buildServer } from './server.js';
 
@@ -10,6 +11,7 @@ async function main(): Promise<void> {
     app.log.info({ signal }, 'shutting down');
     stopMailWatchers();
     await app.close();
+    await closeAliasPool();
     await closePool();
     process.exit(0);
   };

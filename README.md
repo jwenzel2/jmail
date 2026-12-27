@@ -11,6 +11,8 @@ servers — it connects to the ones you already operate.
   OAuth**. The _same_ OAuth token authenticates to Dovecot via **XOAUTH2** — no separate mail password.
 - 🛡️ **Rspamd** integration: "Report spam" / "Not spam" moves mail to Junk / Inbox and submits it
   to the Rspamd controller's `/learnspam` / `/learnham` API so the Bayes classifier learns from it.
+- 📇 Optional **alias management** for a Postfix alias table in PostgreSQL: users manage their own
+  aliases, admins manage everyone's.
 - 🎨 Admin-configurable **branding** — app name (default `jmail`), logo, and theme.
 
 ## Architecture
