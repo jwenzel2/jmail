@@ -445,6 +445,11 @@ ALIAS_DOMAINS=example.com
 # ALIAS_RESERVED=billing,carol@example.com
 ```
 
+Percent-encode special characters in the password (`#` is `%23`, `/` is `%2F`, `@` is `%40`). A
+password that works in a Postfix `.cf` file may not work here unchanged, because Postfix doesn't
+read it as part of a URL. If you reuse Postfix's own role, it needs the `GRANT`s above too: lookups
+only require `SELECT`. If the server requires TLS, add `?sslmode=require` to the URL.
+
 A user's aliases are the rows whose `destination` is their own address. Users can add, turn on or
 off, and delete those; they can't choose another destination. Admins can set any source and
 destination, including `@example.com` catch-alls. All changes are in the audit log.

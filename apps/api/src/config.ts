@@ -20,6 +20,17 @@ const csv = z
       .filter(Boolean),
   );
 
+/**
+ * Whether a postgres URL parses as intended. An unencoded "/", "?" or "#" in
+ * the password ends the host part early, so the driver would look up a piece
+ * of the password as a hostname; the real "@host" is then left further along.
+ */
+export function isWellFormedPostgresUrl(value: string): boolean {
+  if (!/^postgres(?:ql)?:\/\/[^/?#]*(?:[/?][^@#]*)?$/.test(value)) return false;
+  // "user:pw@/db?host=/run/postgresql" (a local socket) is fine for pg.
+  return URL.canParse(value.replace('@/', '@localhost/'));
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -39,7 +50,10 @@ const envSchema = z
     // alias management is hidden. Always PostgreSQL, whatever DATABASE_URL uses.
     ALIASES_DATABASE_URL: z
       .string()
-      .regex(/^postgres(?:ql)?:\/\//, 'Use a postgres:// or postgresql:// connection URL')
+      .refine(
+        isWellFormedPostgresUrl,
+        'Use a postgres:// URL, with special characters in the password percent-encoded (# is %23, / is %2F, ? is %3F, @ is %40, % is %25)',
+      )
       .optional(),
     // Domains users may create aliases in.
     ALIAS_DOMAINS: csv.transform((v) => v.map((d) => d.toLowerCase())),

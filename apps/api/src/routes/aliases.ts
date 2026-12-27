@@ -47,6 +47,11 @@ function handleErrors(app: FastifyInstance): void {
     if ('statusCode' in error && error.statusCode && error.statusCode < 500) throw error;
     // Database errors can name hosts and roles: log them, don't return them.
     req.log.error({ err: error }, 'alias request failed');
+    if ('code' in error && error.code === '42501') {
+      return reply.serviceUnavailable(
+        "jmail's database role isn't allowed to do this. An administrator needs to grant it access to the alias table.",
+      );
+    }
     return reply.serviceUnavailable('The alias database is unavailable. Try again later.');
   });
 }

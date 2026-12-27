@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import {
   MAX_SEND_ATTACHMENTS_BYTES,
   messageActionSchema,
@@ -281,6 +282,14 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
+  // Event streams stay open as long as a tab does, and closing the server waits
+  // for every connection. End them first, or a restart hangs until systemd
+  // kills the process. Browsers reconnect by themselves.
+  const eventStreams = new Set<ServerResponse>();
+  app.addHook('preClose', async () => {
+    for (const stream of eventStreams) stream.destroy();
+  });
+
   // Server-Sent Events stream for real-time new-mail notifications.
   // Starts a dedicated IMAP IDLE connection and pushes a 'mail' event
   // whenever the server reports new messages in INBOX.
@@ -295,6 +304,8 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+
+    eventStreams.add(res);
 
     const send = (payload: object) => {
       try {
@@ -326,6 +337,7 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
       req.raw.on('close', resolve);
     });
 
+    eventStreams.delete(res);
     clearInterval(heartbeat);
     stopIdle();
     res.end();
