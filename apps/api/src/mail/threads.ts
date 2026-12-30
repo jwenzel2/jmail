@@ -9,6 +9,9 @@ export interface ThreadMessage {
   refs: readonly string[];
   time: number;
   from: MailAddress | null;
+  subject: string;
+  /** Everyone it was addressed to, as {@link addressKey}s. */
+  recipients: readonly string[];
 }
 
 export interface ThreadMember extends ThreadMessage {
@@ -38,6 +41,45 @@ export function parseReferences(...headers: (string | undefined)[]): string[] {
   return ids.length <= MAX_REFS ? ids : [ids[0] as string, ...ids.slice(1 - MAX_REFS)];
 }
 
+const REPLY_PREFIX = /^\s*(?:(?:re|aw|sv|vs|antw|odp|rif|res)\s*(?:\[\d+\])?\s*:\s*)+/i;
+/** How long after a message a reply is still matched to it by subject. */
+const SUBJECT_MATCH_MS = 30 * 24 * 60 * 60_000;
+
+/** The subject without "Re:", for comparing. */
+function baseSubject(subject: string): string {
+  return subject.replace(REPLY_PREFIX, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** An address for comparing. Gmail ignores dots and "+tag", and replies without them. */
+export function addressKey(address: string): string {
+  const [local = '', domain = ''] = address.trim().toLowerCase().split('@');
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return `${local}@${domain}`;
+  return `${local.replace(/\+.*$/, '').replace(/\./g, '')}@gmail.com`;
+}
+
+/**
+ * Finds the message a reply answers when its headers name none we have. Some
+ * mail relays replace the Message-ID of outgoing mail, so replies refer to an id
+ * the copy in Sent never had. Only a "Re:" to the same subject, from someone the
+ * earlier message was addressed to, counts; the latest such message is taken.
+ */
+function findAnswered(
+  reply: ThreadMessage,
+  bySubject: ReadonlyMap<string, readonly ThreadMember[]>,
+): ThreadMember | undefined {
+  if (!reply.from) return undefined;
+  const sender = addressKey(reply.from.address);
+  let answered: ThreadMember | undefined;
+  for (const message of bySubject.get(baseSubject(reply.subject)) ?? []) {
+    const age = reply.time - message.time;
+    if (age <= 0 || age > SUBJECT_MATCH_MS || !message.recipients.includes(sender)) continue;
+    // Mail between two of the sender's own addresses is not an answer to itself.
+    if (message.from && addressKey(message.from.address) === sender) continue;
+    if (!answered || message.time > answered.time) answered = message;
+  }
+  return answered;
+}
+
 function byTime(a: ThreadMember, b: ThreadMember): number {
   return a.time - b.time || a.uid - b.uid;
 }
@@ -45,8 +87,8 @@ function byTime(a: ThreadMember, b: ThreadMember): number {
 /**
  * Groups `primary`'s messages into conversations. Messages belong together when
  * they reference one another, or share a referenced message even if that one is
- * missing. Subjects are not compared: unrelated mail often repeats them
- * ("Invoice"). Messages from `related` folders join (and can connect)
+ * missing. An equal subject alone is not enough, as unrelated mail often repeats
+ * one ("Invoice"); see findAnswered for the one case it is used. Messages from `related` folders join (and can connect)
  * conversations, but never form one alone, and a copy of a message already in
  * the conversation (mail sent to yourself) is left out.
  */
@@ -75,6 +117,26 @@ export function groupThreads(primary: ThreadSource, related: readonly ThreadSour
         const b = find(ref);
         if (a !== b) parents.set(a, b);
       }
+    }
+  }
+
+  const all = sources.flatMap(({ folder, messages }) =>
+    messages.map((message) => ({ ...message, folder })),
+  );
+  const known = new Set(all.map((message) => message.id));
+  const lost = all.filter(
+    (m) => REPLY_PREFIX.test(m.subject) && baseSubject(m.subject) && !m.refs.some((r) => known.has(r)),
+  );
+  if (lost.length > 0) {
+    const bySubject = new Map<string, ThreadMember[]>();
+    for (const reply of lost) bySubject.set(baseSubject(reply.subject), []);
+    for (const message of all) bySubject.get(baseSubject(message.subject))?.push(message);
+    for (const reply of lost) {
+      const answered = findAnswered(reply, bySubject);
+      if (!answered) continue;
+      const a = find(keyOf(reply.folder, reply));
+      const b = find(keyOf(answered.folder, answered));
+      if (a !== b) parents.set(a, b);
     }
   }
 

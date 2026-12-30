@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addressKey,
   groupThreads,
   parseReferences,
   sortThreads,
@@ -13,7 +14,7 @@ const msg = (
   refs: string[] = [],
   from = 'a@x',
   time = uid,
-): ThreadMessage => ({ uid, id, refs, time, from: { name: null, address: from } });
+): ThreadMessage => ({ uid, id, refs, time, from: { name: null, address: from }, subject: '', recipients: [] });
 
 const uids = (messages: ThreadMessage[]) => messages.map((m) => m.uid);
 
@@ -73,5 +74,43 @@ describe('groupThreads', () => {
   it('survives references that form a loop', () => {
     const messages = [msg(1, '<a>', ['<b>']), msg(2, '<b>', ['<a>'])];
     expect(groupThreads({ folder: 'INBOX', messages }, [])).toHaveLength(1);
+  });
+});
+
+describe('replies whose original has another Message-ID', () => {
+  const sent = { ...msg(1, '<ours>', [], 'me@x', 10), subject: 'Lunch', recipients: ['pat@gmail.com'] };
+  const reply = {
+    ...msg(1, '<g1>', ['<rewritten>'], 'pat@gmail.com', 20),
+    subject: 'Re: Lunch',
+    recipients: ['me@x'],
+  };
+  const count = (inbox: ThreadMessage, original: ThreadMessage = sent) =>
+    groupThreads({ folder: 'INBOX', messages: [inbox] }, [{ folder: 'Sent', messages: [original] }])[0]
+      ?.members.length;
+
+  it('matches a reply by subject and correspondent', () => {
+    expect(count(reply)).toBe(2);
+    expect(count({ ...reply, refs: [], subject: 'RE: re:  lunch' })).toBe(2);
+  });
+
+  it('keeps the original when the chain goes on', () => {
+    const answer = { ...msg(2, '<ours2>', ['<rewritten>', '<g1>'], 'me@x', 30), subject: 'Re: Lunch' };
+    const [thread] = groupThreads({ folder: 'INBOX', messages: [reply] }, [
+      { folder: 'Sent', messages: [sent, answer] },
+    ]);
+    expect(thread?.members.map((m) => m.id)).toEqual(['<ours>', '<g1>', '<ours2>']);
+  });
+
+  it('needs a reply, from a recipient, after the original', () => {
+    expect(count({ ...reply, subject: 'Lunch' })).toBe(1);
+    expect(count({ ...reply, subject: 'Re: Dinner' })).toBe(1);
+    expect(count({ ...reply, from: { name: null, address: 'sam@x' } })).toBe(1);
+    expect(count({ ...reply, time: 5 })).toBe(1);
+    expect(count({ ...reply, time: 60 * 24 * 60 * 60_000 })).toBe(1);
+  });
+
+  it('ignores dots and tags in Gmail addresses', () => {
+    expect(addressKey('Pat.Lee+jmail@GoogleMail.com')).toBe('patlee@gmail.com');
+    expect(addressKey('pat.lee@x.com')).toBe('pat.lee@x.com');
   });
 });

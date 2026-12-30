@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { getPrefs } from '../repositories/prefs.js';
 import { getValidAccessToken } from '../services/tokens.js';
 import { extractDataImages, headerFromBlock, htmlToPlainText, replyThreading } from './compose.js';
+import { expireConversationFolders } from './conversations.js';
 import { getFolderByRole } from './folders.js';
 import { invalidateFolderCache } from './messages.js';
 import { openMailbox, withImap } from './imapPool.js';
@@ -195,6 +196,8 @@ export async function sendMessage(
   }
 
   invalidateFolderCache(sid, user.email);
+  // So the conversation shows the new message right away.
+  expireConversationFolders(sid, user.email);
   return { messageId: info.messageId };
 }
 

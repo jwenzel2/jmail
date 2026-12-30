@@ -17,6 +17,7 @@ import {
   summariesFor,
 } from './messages.js';
 import {
+  addressKey,
   groupThreads,
   parseReferences,
   sortThreads,
@@ -126,6 +127,12 @@ async function syncIndex(
         refs: parseReferences(headerValue(msg.headers, 'references'), msg.envelope?.inReplyTo),
         time: messageDate(msg).getTime(),
         from: sender ? { name: sender.name || null, address: sender.address ?? '' } : null,
+        subject: msg.envelope?.subject ?? '',
+        recipients: [
+          ...(msg.envelope?.to ?? []),
+          ...(msg.envelope?.cc ?? []),
+          ...(msg.envelope?.bcc ?? []),
+        ].flatMap((to) => (to.address ? addressKey(to.address) : [])),
       });
     }
     index.version = ++lastVersion;
@@ -166,6 +173,14 @@ const RELATED_FRESH_MS = 2_000;
 /** How long a listing waits for related folders before showing what is known. */
 const RELATED_WAIT_MS = 1_500;
 const syncing = new Map<string, Promise<void>>();
+
+/** Makes the next listing check every folder again. Call after adding mail to one. */
+export function expireConversationFolders(sid: string, email: string): void {
+  const prefix = indexKey(sid, email, '');
+  for (const [key, index] of indexes) {
+    if (key.startsWith(prefix)) index.syncedAt = 0;
+  }
+}
 
 /** Syncs a related folder on the search connection, sharing a sync already running. */
 function syncInBackground(sid: string, email: string, folder: string): Promise<void> {
