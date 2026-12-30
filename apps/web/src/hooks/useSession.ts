@@ -29,7 +29,7 @@ export function useSession(): SessionState {
   return { user: data?.user ?? null, isLoading };
 }
 
-/** Logs out and clears cached session state. */
+/** Logs out, clears cached session state, and goes to the provider's sign-in prompt. */
 export function useLogout(): () => void {
   const qc = useQueryClient();
   const mutation = useMutation({
@@ -40,6 +40,9 @@ export function useLogout(): () => void {
       qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'branding' });
       qc.setQueryData<SessionInfo>(['me'], { user: null });
     },
+    // Ask for a prompt explicitly: the provider's own session usually outlives
+    // ours, and would otherwise sign the user straight back in.
+    onSuccess: () => window.location.assign('/auth/login?prompt=login'),
   });
   return () => mutation.mutate();
 }

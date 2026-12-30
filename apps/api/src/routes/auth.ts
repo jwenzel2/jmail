@@ -34,7 +34,8 @@ interface OidcTx {
 }
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
-  // Begin login: redirect to the OIDC provider with PKCE.
+  // Begin login: redirect to the OIDC provider with PKCE. `?prompt=login` makes
+  // the provider ask for credentials even if it still has a session (sign-out).
   app.get('/auth/login', async (req, reply) => {
     if (!isOidcConfigured()) {
       return reply.code(503).send({ error: 'oidc_not_configured' });
@@ -45,6 +46,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const state = randomState();
     const nonce = randomNonce();
 
+    const { prompt } = req.query as { prompt?: unknown };
     const url = buildAuthorizationUrl(oidc, {
       redirect_uri: config.OIDC_REDIRECT_URI as string,
       scope: config.OIDC_SCOPES,
@@ -52,6 +54,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       code_challenge_method: 'S256',
       state,
       nonce,
+      ...(prompt === 'login' ? { prompt } : {}),
     });
 
     reply.setCookie(TX_COOKIE, JSON.stringify({ verifier, state, nonce }), txCookieOptions);
