@@ -6,7 +6,6 @@ import type {
   MessageListSort,
 } from '@jmail/shared';
 import { modals } from '@mantine/modals';
-import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as mailApi from '../api/mail';
@@ -54,7 +53,6 @@ export function useMailbox() {
   const [allMatching, setAllMatching] = useState(false);
 
   const pageSize = prefs.mailbox.pageSize;
-  const qc = useQueryClient();
   const folders = useFolders();
   const currentFolderRole: FolderRole | undefined = (folders.data ?? []).find(
     (f) => f.path === folder,
@@ -105,14 +103,6 @@ export function useMailbox() {
     setParams({}, { replace: true });
   }, [params, setParams, prefs.compose]);
 
-  // Refresh unread counts after a message is opened (server marks it \Seen).
-  useEffect(() => {
-    if (message.data) {
-      void qc.invalidateQueries({ queryKey: ['folders'] });
-      void qc.invalidateQueries({ queryKey: ['messages'] });
-    }
-  }, [message.data?.uid, message.data?.folder, qc, message.data]);
-
   useEffect(() => {
     setPage(1);
   }, [pageSize]);
@@ -133,7 +123,7 @@ export function useMailbox() {
   // listed clears it so a bulk action can never hit messages the user can't see.
   useEffect(() => {
     clearSelection();
-  }, [folder, filter, sort, search, threads, clearSelection]);
+  }, [folder, filter, sort, search, threads, grouped, clearSelection]);
 
   const selectFolder = (path: string) => {
     setFolder(path);
@@ -259,7 +249,7 @@ export function useMailbox() {
   };
 
   const selectAllMatching = async () => {
-    const { uids } = await mailApi.getMessageUids(folder, filter, search.trim(), threads);
+    const { uids } = await mailApi.getMessageUids(folder, filter, search.trim(), grouped);
     setSelected(new Set(uids));
     setAllMatching(true);
   };

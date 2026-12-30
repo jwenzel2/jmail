@@ -80,7 +80,10 @@ export function useMessages(
     placeholderData: (prev) => prev,
     // IMAP IDLE/SSE is the fast path. Polling is the recovery path for proxies
     // or mail servers that drop/disable long-lived IDLE connections.
-    refetchInterval: 30_000,
+    // A large folder is first listed ungrouped while the server reads it; ask
+    // again soon for its conversations.
+    refetchInterval: ({ state }) =>
+      threads && state.data && !state.data.grouped ? 2_000 : 30_000,
     refetchOnWindowFocus: true,
   });
 }

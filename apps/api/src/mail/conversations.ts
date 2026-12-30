@@ -12,6 +12,7 @@ import { openMailbox, withImap, withSearchImap } from './imapPool.js';
 import {
   headerValue,
   isMessageRow,
+  listMessages,
   listMessageUids,
   messageDate,
   summariesFor,
@@ -60,6 +61,9 @@ const sweeper = setInterval(() => {
   const now = Date.now();
   for (const [key, index] of indexes) {
     if (now - index.lastUsed > INDEX_IDLE_MS) indexes.delete(key);
+  }
+  for (const [key, time] of failedAt) {
+    if (now - time > FAILED_RETRY_MS) failedAt.delete(key);
   }
 }, 60_000);
 sweeper.unref();
@@ -170,9 +174,21 @@ async function relatedFolders(sid: string, email: string, folder: string): Promi
 
 /** Spares related folders a second check when several requests come at once. */
 const RELATED_FRESH_MS = 2_000;
-/** How long a listing waits for related folders before showing what is known. */
-const RELATED_WAIT_MS = 1_500;
+/**
+ * How long a request waits for a folder that hasn't been read yet, or that just
+ * got mail from jmail itself, before going on without it.
+ */
+const FIRST_READ_WAIT_MS = 1_500;
+/**
+ * The same for a folder that only needs a check for new mail. That normally
+ * takes milliseconds; when the connection is busy or reconnecting, what is
+ * already known is shown and the check counts for the next request.
+ */
+const RECHECK_WAIT_MS = 150;
+/** Leaves a folder that couldn't be read alone for a while: each try costs a reconnect. */
+const FAILED_RETRY_MS = 60_000;
 const syncing = new Map<string, Promise<void>>();
+const failedAt = new Map<string, number>();
 
 /** Makes the next listing check every folder again. Call after adding mail to one. */
 export function expireConversationFolders(sid: string, email: string): void {
@@ -182,7 +198,7 @@ export function expireConversationFolders(sid: string, email: string): void {
   }
 }
 
-/** Syncs a related folder on the search connection, sharing a sync already running. */
+/** Syncs a folder on the search connection, sharing a sync already running. */
 function syncInBackground(sid: string, email: string, folder: string): Promise<void> {
   const key = indexKey(sid, email, folder);
   let running = syncing.get(key);
@@ -196,33 +212,41 @@ function syncInBackground(sid: string, email: string, folder: string): Promise<v
       }
     })
       // Best effort: the conversation just lacks that folder until the next try.
-      .catch(() => undefined)
+      .catch(() => {
+        failedAt.set(key, Date.now());
+      })
       .finally(() => syncing.delete(key));
     syncing.set(key, running);
   }
   return running;
 }
 
-/**
- * Refreshes related folders for a listing. This normally takes milliseconds; a
- * large folder's first read continues in the background after a short wait.
- */
-async function refreshRelated(sid: string, email: string, related: string[]): Promise<void> {
-  const running: Promise<void>[] = [];
-  for (const folder of related) {
-    const index = readIndex(sid, email, folder);
-    if (index && Date.now() - index.syncedAt < RELATED_FRESH_MS) continue;
-    running.push(syncInBackground(sid, email, folder));
-  }
-  if (running.length === 0) return;
+/** Waits for `work`, but no longer than `ms`. */
+async function waitAtMost(ms: number, work: Promise<unknown>): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
-    Promise.all(running),
+    work,
     new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, RELATED_WAIT_MS);
+      timer = setTimeout(resolve, ms);
     }),
   ]);
   clearTimeout(timer);
+}
+
+/** Checks related folders for new mail, without holding up the request for long. */
+async function refreshRelated(sid: string, email: string, related: string[]): Promise<void> {
+  await Promise.all(
+    related.map(async (folder) => {
+      const index = readIndex(sid, email, folder);
+      if (index && Date.now() - index.syncedAt < RELATED_FRESH_MS) return;
+      const failed = failedAt.get(indexKey(sid, email, folder));
+      if (failed !== undefined && Date.now() - failed < FAILED_RETRY_MS) return;
+      await waitAtMost(
+        index && index.syncedAt > 0 ? RECHECK_WAIT_MS : FIRST_READ_WAIT_MS,
+        syncInBackground(sid, email, folder),
+      );
+    }),
+  );
 }
 
 // ── Grouping ─────────────────────────────────────────────────────────────────
@@ -282,10 +306,14 @@ async function withThreads<T>(
   query: string,
   fn: (threads: Thread[], client: ImapFlow) => Promise<T>,
 ): Promise<T> {
-  // All of this uses the pooled connection itself, so it has to finish before
-  // the connection is taken below.
+  // All of this uses the pooled connections itself, so it has to finish before
+  // one is taken below. The folder's own first read goes first, and stays off
+  // the main connection so that opening messages doesn't queue behind it.
+  const firstRead = readIndex(sid, email, folder)
+    ? undefined
+    : syncInBackground(sid, email, folder);
   const related = await relatedFolders(sid, email, folder);
-  await refreshRelated(sid, email, related);
+  await Promise.all([firstRead, refreshRelated(sid, email, related)]);
   const matching =
     filter === 'all' && !query.trim()
       ? null
@@ -309,8 +337,11 @@ async function withThreads<T>(
 /**
  * One page of a folder's conversations. With a filter or search query, those
  * with at least one matching message are listed, each in full.
+ *
+ * A large folder's first read can take seconds. Until it is done, browsing gets
+ * the plain message list (without `grouped`), and clients ask again shortly.
  */
-export function listConversations(
+export async function listConversations(
   sid: string,
   email: string,
   folder: string,
@@ -320,6 +351,13 @@ export function listConversations(
   sort: DateSort,
   query = '',
 ): Promise<MessageListResponse> {
+  if (!query.trim() && !readIndex(sid, email, folder)) {
+    const firstRead = syncInBackground(sid, email, folder);
+    await waitAtMost(FIRST_READ_WAIT_MS, firstRead);
+    if (syncing.has(indexKey(sid, email, folder)) && !readIndex(sid, email, folder)) {
+      return listMessages(sid, email, folder, page, pageSize, filter, sort);
+    }
+  }
   return withThreads(sid, email, folder, filter, query, async (threads, client) => {
     const start = (page - 1) * pageSize;
     const shown = sortThreads(threads, sort).slice(start, start + pageSize);
@@ -358,14 +396,9 @@ export async function getConversation(
   folder: string,
   uid: number,
 ): Promise<Conversation | null> {
+  if (!readIndex(sid, email, folder)) await syncInBackground(sid, email, folder);
   const related = await relatedFolders(sid, email, folder);
-  // A folder read for the first time can take a while, so that happens off the
-  // main connection; known ones only need a quick check for new messages.
-  await Promise.all(
-    related
-      .filter((path) => !readIndex(sid, email, path))
-      .map((path) => syncInBackground(sid, email, path)),
-  );
+  await refreshRelated(sid, email, related);
 
   return withImap(sid, email, async (client) => {
     const inFolder = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
@@ -377,10 +410,6 @@ export async function getConversation(
       }
     };
 
-    for (const path of related) {
-      if (!readIndex(sid, email, path)) continue;
-      await inFolder(path, () => syncIndex(client, sid, email, path));
-    }
     const index = await inFolder(folder, () => syncIndex(client, sid, email, folder));
     const thread = threadsOf(sid, email, folder, index, related).find((t) =>
       t.own.some((member) => member.uid === uid),

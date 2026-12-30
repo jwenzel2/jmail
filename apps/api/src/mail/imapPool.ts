@@ -32,6 +32,9 @@ const IDLE_MS = 5 * 60 * 1000;
 // connection before the token expires rather than reuse it indefinitely.
 // (The push watcher recycles for the same reason — see mailWatcher.ts.)
 const MAX_AGE_MS = 4 * 60 * 1000;
+// A connection in use past this age gets its replacement opened in the
+// background, so requests don't have to wait for a reconnect at MAX_AGE_MS.
+const RENEW_AGE_MS = 3 * 60 * 1000;
 
 // One INBOX IDLE watch per session, shared by all of its open tabs (each SSE
 // stream subscribes). It reconnects with a fresh token before the old one
@@ -94,62 +97,73 @@ async function connect(email: string, accessToken: string): Promise<ImapFlow> {
   return client;
 }
 
+/** Stops giving `entry` new work, but lets what it's already doing (a slow search) finish. */
+function retire(entry: Pooled): void {
+  entry.retired = true;
+  if (entry.active === 0 || !entry.client.usable) {
+    try { entry.client.close(); } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Opens the session's connection and makes it the pooled one, retiring any it
+ * replaces. A concurrent burst of cold requests for a session shares one
+ * connect, instead of each opening (and orphaning) its own.
+ */
+function openPooled(poolMap: Map<string, Pooled>, sid: string, email: string): Promise<Pooled> {
+  const inflightMap = inflightFor(poolMap);
+  const inflight = inflightMap.get(sid);
+  if (inflight) return inflight;
+
+  const opening = (async () => {
+    const token = await getValidAccessToken(sid);
+    if (!token) throw new Error('no_access_token');
+    const client = await connect(email, token);
+    const now = Date.now();
+    const entry: Pooled = {
+      client,
+      email,
+      mutex: Promise.resolve(),
+      lastUsed: now,
+      createdAt: now,
+      active: 0,
+      retired: false,
+    };
+    const forget = () => {
+      if (poolMap.get(sid)?.client === client) poolMap.delete(sid);
+    };
+    client.on('close', forget);
+    client.on('error', forget);
+    const replaced = poolMap.get(sid);
+    poolMap.set(sid, entry);
+    if (replaced) retire(replaced);
+    return entry;
+  })().finally(() => {
+    inflightMap.delete(sid);
+  });
+  inflightMap.set(sid, opening);
+  return opening;
+}
+
 async function acquire(
   poolMap: Map<string, Pooled>,
   sid: string,
   email: string,
 ): Promise<{ entry: Pooled; reused: boolean }> {
   const existing = poolMap.get(sid);
-  if (existing && existing.client.usable && Date.now() - existing.createdAt < MAX_AGE_MS) {
+  const age = existing ? Date.now() - existing.createdAt : 0;
+  if (existing && existing.client.usable && age < MAX_AGE_MS) {
     existing.lastUsed = Date.now();
+    // If this fails, the request that finds the connection too old reports it.
+    if (age > RENEW_AGE_MS) openPooled(poolMap, sid, email).catch(() => undefined);
     return { entry: existing, reused: true };
   }
   if (existing) {
-    // Too old for new work, but let what it's already doing (a slow search)
-    // finish: closing it now would fail that request.
     poolMap.delete(sid);
-    existing.retired = true;
-    if (existing.active === 0 || !existing.client.usable) {
-      try { existing.client.close(); } catch { /* ignore */ }
-    }
+    retire(existing);
   }
   if (!imapConfigured()) throw new Error('imap_not_configured');
-
-  // Collapse a concurrent burst of cold acquires for this session onto one
-  // connect, so parallel requests share a single pooled connection instead of
-  // each opening (and orphaning) their own.
-  const inflightMap = inflightFor(poolMap);
-  let inflight = inflightMap.get(sid);
-  if (!inflight) {
-    inflight = (async () => {
-      const token = await getValidAccessToken(sid);
-      if (!token) throw new Error('no_access_token');
-      const client = await connect(email, token);
-      const now = Date.now();
-      const entry: Pooled = {
-        client,
-        email,
-        mutex: Promise.resolve(),
-        lastUsed: now,
-        createdAt: now,
-        active: 0,
-        retired: false,
-      };
-      client.on('close', () => {
-        if (poolMap.get(sid)?.client === client) poolMap.delete(sid);
-      });
-      client.on('error', () => {
-        if (poolMap.get(sid)?.client === client) poolMap.delete(sid);
-      });
-      poolMap.set(sid, entry);
-      return entry;
-    })().finally(() => {
-      inflightMap.delete(sid);
-    });
-    inflightMap.set(sid, inflight);
-  }
-
-  return { entry: await inflight, reused: false };
+  return { entry: await openPooled(poolMap, sid, email), reused: false };
 }
 
 async function withPool<T>(
