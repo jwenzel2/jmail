@@ -11,7 +11,9 @@ import {
 } from '@mantine/core';
 import { IconArrowLeft, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
+import { rowFor } from '../utils/conversations';
 import { ComposeWindow } from './compose/ComposeWindow';
+import { ConversationView } from './ConversationView';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
@@ -42,7 +44,7 @@ export function Mailbox() {
       }
       if (compose.opened || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      const idx = messages.findIndex((m) => m.uid === selectedUid);
+      const idx = messages.findIndex((m) => m === rowFor(messages, selectedUid));
       switch (e.key) {
         case 'Escape':
           if (paneOff && selectedUid !== null) {
@@ -146,6 +148,7 @@ export function Mailbox() {
           <MessageList
             messages={messages}
             total={mb.total}
+            grouped={mb.grouped}
             page={mb.page}
             pageSize={mb.pageSize}
             filter={mb.filter}
@@ -200,7 +203,9 @@ export function Mailbox() {
               </Group>
             ) : null}
             <Box style={{ flex: 1, minHeight: 0 }}>
-              {mb.message.isLoading ? (
+              {mb.isConversation && selectedUid !== null ? (
+                <ConversationView key={`${folder}:${selectedUid}`} mb={mb} uid={selectedUid} />
+              ) : mb.message.isLoading ? (
                 <Center h="100%">
                   <Loader />
                 </Center>

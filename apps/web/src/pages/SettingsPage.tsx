@@ -234,6 +234,12 @@ function MailSettings({
           data={SORT_OPTIONS}
         />
         <Switch
+          label="Group messages into conversations"
+          description="Replies are listed together with the message they answer. Applies when sorting by date."
+          checked={mailbox.conversations}
+          onChange={(e) => update({ mailbox: { conversations: e.currentTarget.checked } })}
+        />
+        <Switch
           label="Confirm before deleting messages"
           checked={mailbox.confirmDelete}
           onChange={(e) => update({ mailbox: { confirmDelete: e.currentTarget.checked } })}

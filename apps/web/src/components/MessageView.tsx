@@ -14,6 +14,7 @@ import {
   Text,
   Title,
   Tooltip,
+  UnstyledButton,
 } from '@mantine/core';
 import {
   IconArrowBackUp,
@@ -35,9 +36,9 @@ import { attachmentUrl, messageSourceUrl, messageWindowUrl } from '../api/mail';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { usePrefs } from '../hooks/usePrefs';
 import { formatAddressFull, formatBytes } from '../utils/format';
-import { buildSrcDoc } from '../utils/messageFrame';
 import { hasRemoteContent } from '../utils/remoteContent';
 import { openMessagePopup } from '../utils/windows';
+import { MessageFrame } from './MessageFrame';
 
 export function MessageView({
   message,
@@ -50,6 +51,8 @@ export function MessageView({
   onMarkSpam,
   onNotSpam,
   standalone = false,
+  embedded = false,
+  onCollapse,
 }: {
   message: MessageDetail;
   isJunk: boolean;
@@ -62,6 +65,10 @@ export function MessageView({
   onMarkSpam: (m: MessageDetail) => void;
   onNotSpam: (m: MessageDetail) => void;
   standalone?: boolean;
+  /** Part of a conversation: as tall as its content, without the subject line. */
+  embedded?: boolean;
+  /** Embedded only: clicking the sender line folds the message. */
+  onCollapse?: () => void;
 }) {
   const formatDate = useDateFormat();
   const alwaysLoadImages = usePrefs().reading.remoteImages === 'always';
@@ -75,13 +82,35 @@ export function MessageView({
   const hasRemote = useMemo(() => hasRemoteContent(message.html), [message.html]);
   const visibleAttachments = message.attachments.filter((a) => !a.inline || a.filename);
 
+  const sender = (
+    <Group gap="xs" mt={embedded ? 0 : 6}>
+      <Text size="sm" fw={600}>
+        {message.from.map(formatAddressFull).join(', ')}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {formatDate.full(message.date)}
+      </Text>
+    </Group>
+  );
+
   return (
-    <Stack gap={0} h="100%">
-      <Box p="md">
+    <Stack gap={0} h={embedded ? undefined : '100%'}>
+      <Box p={embedded ? 'sm' : 'md'}>
         <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Title order={4} style={{ flex: 1 }}>
-            {message.subject || '(no subject)'}
-          </Title>
+          {embedded ? (
+            <UnstyledButton
+              aria-expanded
+              aria-label="Collapse message"
+              onClick={onCollapse}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {sender}
+            </UnstyledButton>
+          ) : (
+            <Title order={4} style={{ flex: 1 }}>
+              {message.subject || '(no subject)'}
+            </Title>
+          )}
           <Group gap={4} wrap="nowrap">
             {!standalone && onEditDraft ? (
               <Button
@@ -168,14 +197,7 @@ export function MessageView({
             ) : null}
           </Group>
         </Group>
-        <Group gap="xs" mt={6}>
-          <Text size="sm" fw={600}>
-            {message.from.map(formatAddressFull).join(', ')}
-          </Text>
-          <Text size="xs" c="dimmed">
-            {formatDate.full(message.date)}
-          </Text>
-        </Group>
+        {embedded ? null : sender}
         <Text size="xs" c="dimmed">
           To: {message.to.map(formatAddressFull).join(', ') || '(undisclosed)'}
         </Text>
@@ -205,14 +227,9 @@ export function MessageView({
         </Alert>
       ) : null}
 
-      <Box style={{ flex: 1, minHeight: 0 }}>
+      <Box style={embedded ? undefined : { flex: 1, minHeight: 0 }}>
         {message.html ? (
-          <iframe
-            title="message body"
-            srcDoc={buildSrcDoc(message.html, showImages)}
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
-            style={{ width: '100%', height: '100%', border: 'none' }}
-          />
+          <MessageFrame html={message.html} allowImages={showImages} fitContent={embedded} />
         ) : (
           <Box component="pre" p="md" style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
             {message.text ?? '(empty message)'}

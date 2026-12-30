@@ -37,6 +37,8 @@ import {
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useDateFormat } from '../hooks/useDateFormat';
+import { useSession } from '../hooks/useSession';
+import { formatParticipants, rowUids } from '../utils/conversations';
 import { formatAddressList } from '../utils/format';
 
 /** Quick actions surfaced on row hover. */
@@ -229,7 +231,13 @@ function Row({
 }) {
   const [hovered, setHovered] = useState(false);
   const formatDate = useDateFormat();
+  const selfEmail = useSession().user?.email ?? '';
   const unread = !msg.seen;
+  const threadCount = msg.thread?.count ?? 1;
+  const senders =
+    msg.thread && threadCount > 1
+      ? formatParticipants(msg.thread.participants, selfEmail)
+      : formatAddressList(msg.from);
   // The checkbox stays visible once anything is hovered or this row is checked,
   // otherwise it gives way to the unread dot to keep the list dense.
   const showCheckbox = hovered || checked;
@@ -281,9 +289,21 @@ function Row({
         </Box>
         <Box style={{ flex: 1, minWidth: 0 }}>
           <Group justify="space-between" wrap="nowrap" gap="xs">
-            <Text size="sm" fw={unread ? 700 : 500} truncate>
-              {formatAddressList(msg.from) || '(unknown sender)'}
-            </Text>
+            <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+              <Text size="sm" fw={unread ? 700 : 500} truncate>
+                {senders || '(unknown sender)'}
+              </Text>
+              {threadCount > 1 ? (
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  style={{ flex: 'none' }}
+                  aria-label={`${threadCount} messages`}
+                >
+                  {threadCount}
+                </Text>
+              ) : null}
+            </Group>
             {/* Hover reveals quick actions in place of the date/meta icons. */}
             {hovered ? (
               <Group gap={2} wrap="nowrap" style={{ flex: 'none' }}>
@@ -336,6 +356,7 @@ function Row({
 export function MessageList({
   messages,
   total,
+  grouped,
   page,
   pageSize,
   filter,
@@ -367,6 +388,8 @@ export function MessageList({
 }: {
   messages: MessageSummary[];
   total: number;
+  /** Rows and `total` are conversations instead of messages. */
+  grouped: boolean;
   page: number;
   pageSize: number;
   filter: MessageListFilter;
@@ -398,9 +421,11 @@ export function MessageList({
   onBulkNotSpam: () => void;
 }) {
   const selectedCount = selectedUids.size;
+  const isChecked = (m: MessageSummary) => rowUids(m).some((uid) => selectedUids.has(uid));
+  const totalLabel = `${total} ${grouped ? 'conversation' : 'message'}${total === 1 ? '' : 's'}`;
   // Toggle label: if every selected (visible) message is already read, the
   // bulk action marks them unread instead.
-  const visibleSelected = messages.filter((m) => selectedUids.has(m.uid));
+  const visibleSelected = messages.filter(isChecked);
   const markUnread = visibleSelected.length > 0 && visibleSelected.every((m) => m.seen);
 
   return (
@@ -413,7 +438,7 @@ export function MessageList({
         style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
         wrap="nowrap"
       >
-        <Group gap="xs" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
           <Checkbox
             size="xs"
             aria-label={pageAllSelected ? 'Deselect all on page' : 'Select all on page'}
@@ -421,13 +446,13 @@ export function MessageList({
             indeterminate={pageSomeSelected && !pageAllSelected}
             onChange={onTogglePage}
           />
-          <Text size="xs" c="dimmed" tt="uppercase" fw={600} style={{ whiteSpace: 'nowrap' }}>
+          <Text size="xs" c="dimmed" tt="uppercase" fw={600} truncate>
             {selectedCount > 0
-              ? `${selectedCount} selected`
-              : `${total} message${total === 1 ? '' : 's'}`}
+              ? `${selectedCount}${grouped ? ` message${selectedCount === 1 ? '' : 's'}` : ''} selected`
+              : totalLabel}
           </Text>
         </Group>
-        <Group gap={6} wrap="nowrap">
+        <Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
           {loading ? <Loader size="xs" /> : null}
           <Menu position="bottom-end" withArrow>
             <Menu.Target>
@@ -436,7 +461,7 @@ export function MessageList({
                 variant={filter === 'all' ? 'subtle' : 'light'}
                 leftSection={<IconFilter size={14} />}
               >
-                {optionLabel(filterOptions, filter)}
+                {filter === 'all' ? 'All' : optionLabel(filterOptions, filter)}
               </Button>
             </Menu.Target>
             <Menu.Dropdown>
@@ -570,13 +595,13 @@ export function MessageList({
 
           {allMatching ? (
             <Text size="xs" c="dimmed">
-              All {total} message{total === 1 ? '' : 's'} in this view are selected.
+              All {totalLabel} in this view are selected.
             </Text>
           ) : pageAllSelected && total > messages.length ? (
             <Text size="xs" c="dimmed">
               All {messages.length} on this page selected.{' '}
               <Anchor size="xs" component="button" type="button" onClick={onSelectAllMatching}>
-                Select all {total} message{total === 1 ? '' : 's'}
+                Select all {totalLabel}
               </Anchor>
             </Text>
           ) : null}
@@ -595,8 +620,8 @@ export function MessageList({
             <Row
               key={m.uid}
               msg={m}
-              selected={m.uid === selectedUid}
-              checked={selectedUids.has(m.uid)}
+              selected={selectedUid !== null && rowUids(m).includes(selectedUid)}
+              checked={isChecked(m)}
               onToggleSelect={onToggleOne}
               onClick={() => onSelect(m.uid)}
               onDoubleClick={() => onOpen(m.uid)}

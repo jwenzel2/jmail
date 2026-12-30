@@ -60,7 +60,7 @@ export function parseMessageHeaderDate(value: Date | string | undefined): Date {
   return Number.isNaN(date.getTime()) ? new Date(0) : date;
 }
 
-function headerValue(headers: Buffer | undefined, name: string): string | undefined {
+export function headerValue(headers: Buffer | undefined, name: string): string | undefined {
   if (!headers) return undefined;
   const target = name.toLocaleLowerCase();
   let active: string | null = null;
@@ -98,7 +98,7 @@ export function extractRawHeaders(source: Buffer): string {
  * ['date']` and `internalDate`, so the cold-cache page lookup can order a whole
  * folder without fetching envelopes, and still agree with the full listing.
  */
-function messageDate(msg: FetchMessageObject): Date {
+export function messageDate(msg: FetchMessageObject): Date {
   const headerDate = parseMessageHeaderDate(headerValue(msg.headers, 'date'));
   return headerDate.getTime() !== 0 ? headerDate : parseMessageHeaderDate(msg.internalDate);
 }
@@ -108,7 +108,7 @@ function messageDate(msg: FetchMessageObject): Date {
  * when another session changed flags mid-scan: they carry flags but no UID,
  * and would otherwise be listed as blank messages.
  */
-function isMessageRow(msg: FetchMessageObject): boolean {
+export function isMessageRow(msg: FetchMessageObject): boolean {
   return typeof msg.uid === 'number' && msg.uid > 0;
 }
 
@@ -1206,7 +1206,7 @@ async function folderOrder(
 }
 
 /** Summaries for `uids` in that order, from the cached listing where possible. */
-async function summariesFor(
+export async function summariesFor(
   client: ImapFlow,
   sid: string,
   email: string,

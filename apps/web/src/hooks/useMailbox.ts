@@ -18,9 +18,10 @@ import {
   replyDraft,
   type ComposeDraft,
 } from '../utils/compose';
+import { rowFor, rowUids } from '../utils/conversations';
 import { draftFromMessage } from '../utils/composeDom';
 import { openMessagePopup } from '../utils/windows';
-import { useFolders, useMessage, useMessageAction, useMessages, useSearch } from './useMail';
+import { useFolders, useMessageAction, useMessages, useOpenMessage, useSearch } from './useMail';
 import { usePrefs, usePrefsLoaded } from './usePrefs';
 import { useSession } from './useSession';
 
@@ -55,17 +56,34 @@ export function useMailbox() {
   const pageSize = prefs.mailbox.pageSize;
   const qc = useQueryClient();
   const folders = useFolders();
-  const browse = useMessages(folder, page, pageSize, filter, sort);
-  const searching = useSearch(folder, search, page, pageSize, filter, sort);
+  const currentFolderRole: FolderRole | undefined = (folders.data ?? []).find(
+    (f) => f.path === folder,
+  )?.role;
+  // Drafts are opened one by one for editing, and only date order keeps a
+  // conversation's place in the list meaningful.
+  const threads =
+    prefs.mailbox.conversations &&
+    currentFolderRole !== 'drafts' &&
+    (sort === 'dateDesc' || sort === 'dateAsc');
+  const browse = useMessages(folder, page, pageSize, filter, sort, threads);
+  const searching = useSearch(folder, search, page, pageSize, filter, sort, threads);
   const active = search.trim() ? searching : browse;
-  // With a mark-as-read delay (or "never"), fetch without setting \Seen and
-  // mark it read from the timer below instead.
-  const markReadDelay = prefs.reading.markReadDelaySec;
-  const message = useMessage(
-    selectedUid !== null ? folder : null,
-    selectedUid,
-    markReadDelay !== 0,
-  );
+  const messages = useMemo(() => active.data?.messages ?? [], [active.data?.messages]);
+  const total = active.data?.total ?? 0;
+  const grouped = active.data?.grouped ?? false;
+
+  // Rows with several messages open as a conversation, others as before. The
+  // open row can leave the page (new mail, an "Unread" filter): keep the view.
+  const openRow = rowFor(messages, selectedUid);
+  const openCount = openRow ? (openRow.thread?.count ?? 1) : null;
+  const [wasConversation, setWasConversation] = useState(false);
+  useEffect(() => {
+    if (openCount !== null) setWasConversation(openCount > 1);
+  }, [openCount]);
+  const isConversation =
+    selectedUid !== null && threads && (openCount !== null ? openCount > 1 : wasConversation);
+
+  const message = useOpenMessage(folder, isConversation ? null : selectedUid);
   const action = useMessageAction();
 
   // Apply the saved default sort once the stored prefs arrive.
@@ -75,23 +93,6 @@ export function useMailbox() {
     appliedDefaultSort.current = true;
     setSort(prefs.mailbox.defaultSort);
   }, [prefsLoaded, prefs.mailbox.defaultSort]);
-
-  // Delayed mark-as-read: only if the same message is still open when it fires.
-  const { mutate: mutateAction } = action;
-  const shown = message.data;
-  useEffect(() => {
-    if (!shown || shown.seen || markReadDelay <= 0) return;
-    const timer = window.setTimeout(() => {
-      mutateAction({ folder: shown.folder, uids: [shown.uid], action: 'markSeen' });
-      qc.setQueryData<MessageDetail>(['message', shown.folder, shown.uid], (m) =>
-        m ? { ...m, seen: true } : m,
-      );
-    }, markReadDelay * 1000);
-    return () => window.clearTimeout(timer);
-  }, [shown, markReadDelay, mutateAction, qc]);
-
-  const messages = useMemo(() => active.data?.messages ?? [], [active.data?.messages]);
-  const total = active.data?.total ?? 0;
 
   // Apply a ?compose=<addr> query param (e.g. mailto links) once.
   useEffect(() => {
@@ -132,7 +133,7 @@ export function useMailbox() {
   // listed clears it so a bulk action can never hit messages the user can't see.
   useEffect(() => {
     clearSelection();
-  }, [folder, filter, sort, search, clearSelection]);
+  }, [folder, filter, sort, search, threads, clearSelection]);
 
   const selectFolder = (path: string) => {
     setFolder(path);
@@ -191,41 +192,58 @@ export function useMailbox() {
     openMessagePopup(mailApi.messageWindowUrl(folder, uid));
 
   const onRowAction = (uid: number, act: RowAction) => {
+    const row = rowFor(messages, uid);
+    // Deleting and unflagging cover the whole conversation; flagging and
+    // marking unread apply to its newest message.
+    const uids = row && (act === 'delete' || act === 'unflag') ? rowUids(row) : [uid];
     const run = () => {
-      action.mutate({ folder, uids: [uid], action: act });
-      if (act === 'delete' && selectedUid === uid) setSelectedUid(null);
+      action.mutate({ folder, uids, action: act });
+      if (act === 'delete' && selectedUid !== null && uids.includes(selectedUid)) {
+        setSelectedUid(null);
+      }
     };
-    if (act === 'delete') confirmDelete(1, run);
+    if (act === 'delete') confirmDelete(uids.length, run);
     else run();
   };
 
-  const onDelete = (m: MessageDetail) =>
-    confirmDelete(1, () => {
-      action.mutate({ folder: m.folder, uids: [m.uid], action: 'delete' });
-      setSelectedUid(null);
-    });
-
-  const onMarkSpam = (m: MessageDetail) => {
-    action.mutate({ folder: m.folder, uids: [m.uid], action: 'markSpam' });
-    setSelectedUid(null);
+  /** Closes the reader once `uids` leave the folder, or moves to what is left of the conversation. */
+  const leaveMessages = (from: string, uids: number[]) => {
+    if (from !== folder || selectedUid === null || !uids.includes(selectedUid)) return;
+    const rest = openRow ? rowUids(openRow).filter((uid) => !uids.includes(uid)) : [];
+    setSelectedUid(rest[rest.length - 1] ?? null);
   };
 
-  const onNotSpam = (m: MessageDetail) => {
-    action.mutate({ folder: m.folder, uids: [m.uid], action: 'notSpam' });
-    setSelectedUid(null);
+  const removeMessages = (
+    from: string,
+    uids: number[],
+    act: 'delete' | 'markSpam' | 'notSpam',
+  ) => {
+    const run = () => {
+      action.mutate({ folder: from, uids, action: act });
+      leaveMessages(from, uids);
+    };
+    if (act === 'delete') confirmDelete(uids.length, run);
+    else run();
   };
+
+  const onDelete = (m: MessageDetail) => removeMessages(m.folder, [m.uid], 'delete');
+  const onMarkSpam = (m: MessageDetail) => removeMessages(m.folder, [m.uid], 'markSpam');
+  const onNotSpam = (m: MessageDetail) => removeMessages(m.folder, [m.uid], 'notSpam');
 
   // ── Selection helpers ─────────────────────────────────────────────────────
-  const pageUids = useMemo(() => messages.map((m) => m.uid), [messages]);
+  const pageUids = useMemo(() => messages.flatMap(rowUids), [messages]);
   const pageAllSelected = pageUids.length > 0 && pageUids.every((u) => selected.has(u));
   const pageSomeSelected = pageUids.some((u) => selected.has(u));
 
+  /** Selects or deselects a row, with every message of its conversation. */
   const toggleOne = (uid: number) => {
+    const row = rowFor(messages, uid);
+    const uids = row ? rowUids(row) : [uid];
     setAllMatching(false);
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
+      if (uids.some((u) => next.has(u))) uids.forEach((u) => next.delete(u));
+      else uids.forEach((u) => next.add(u));
       return next;
     });
   };
@@ -241,7 +259,7 @@ export function useMailbox() {
   };
 
   const selectAllMatching = async () => {
-    const { uids } = await mailApi.getMessageUids(folder, filter, search.trim());
+    const { uids } = await mailApi.getMessageUids(folder, filter, search.trim(), threads);
     setSelected(new Set(uids));
     setAllMatching(true);
   };
@@ -264,7 +282,7 @@ export function useMailbox() {
   // Mark the selection read — unless every selected message we can see is
   // already read, in which case mark them unread (toggle behavior).
   const bulkToggleRead = () => {
-    const visible = messages.filter((m) => selected.has(m.uid));
+    const visible = messages.filter((m) => rowUids(m).some((u) => selected.has(u)));
     const allRead = visible.length > 0 && visible.every((m) => m.seen);
     runBulk(allRead ? 'markUnseen' : 'markSeen');
   };
@@ -273,10 +291,6 @@ export function useMailbox() {
   const bulkDelete = () => confirmDelete(selected.size, () => runBulk('delete'));
   const bulkMarkSpam = () => runBulk('markSpam');
   const bulkNotSpam = () => runBulk('notSpam');
-
-  const currentFolderRole: FolderRole | undefined = (folders.data ?? []).find(
-    (f) => f.path === folder,
-  )?.role;
 
   // Folders a bulk move can target: any selectable folder other than the
   // current one (you can't move messages into the folder they're already in).
@@ -295,12 +309,14 @@ export function useMailbox() {
     // listing
     messages,
     total,
+    grouped,
     listLoading: active.isLoading || active.isFetching,
 
     // reading
     selectedUid,
     setSelectedUid,
     message,
+    isConversation,
     openMessageWindow,
 
     // search
@@ -337,6 +353,7 @@ export function useMailbox() {
     onDelete,
     onMarkSpam,
     onNotSpam,
+    removeMessages,
 
     // selection
     selected,

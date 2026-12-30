@@ -292,6 +292,7 @@ export function ComposeWindow({
 
   const refreshLists = () => {
     void qc.invalidateQueries({ queryKey: ['messages'] });
+    void qc.invalidateQueries({ queryKey: ['conversation'] });
     void qc.invalidateQueries({ queryKey: ['folders'] });
   };
 

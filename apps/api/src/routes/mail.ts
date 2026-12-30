@@ -11,6 +11,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAuth } from '../plugins/guards.js';
 import { listFolders } from '../mail/folders.js';
+import {
+  getConversation,
+  isGroupable,
+  listConversations,
+  listConversationUids,
+} from '../mail/conversations.js';
 import { watchInbox } from '../mail/imapPool.js';
 import {
   applyAction,
@@ -30,7 +36,12 @@ import { pipeline } from 'node:stream/promises';
 import { deleteDraft, NoDraftsFolderError, saveDraft, sendMessage } from '../mail/smtp.js';
 import { listContacts } from '../repositories/contacts.js';
 
+// '1' groups messages into conversations. Off unless asked for, so clients that
+// expect one row per message (the Android app) keep getting that.
+const threadsParam = z.enum(['0', '1']).default('0');
+
 const listQuerySchema = z.object({
+  threads: threadsParam,
   folder: z.string().default('INBOX'),
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(200).default(50),
@@ -52,6 +63,7 @@ const messageParamsSchema = z.object({
 });
 
 const searchQuerySchema = z.object({
+  threads: threadsParam,
   folder: z.string().default('INBOX'),
   q: z.string().min(1),
   page: z.coerce.number().int().positive().default(1),
@@ -85,7 +97,13 @@ const groupedSearchQuerySchema = z
     message: 'cursor needs exactly one field',
   });
 
+const conversationQuerySchema = z.object({
+  folder: z.string().min(1),
+  uid: z.coerce.number().int().positive(),
+});
+
 const uidsQuerySchema = z.object({
+  threads: threadsParam,
   folder: z.string().default('INBOX'),
   q: z.string().optional().default(''),
   filter: messageListFilterSchema.default('all'),
@@ -136,14 +154,22 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/mail/messages', async (req) => {
     const { sid, email } = authed(req);
-    const { folder, page, pageSize, filter, sort, refresh } = listQuerySchema.parse(req.query);
+    const { folder, page, pageSize, filter, sort, refresh, threads } = listQuerySchema.parse(
+      req.query,
+    );
     if (refresh) invalidateFolderCache(sid, email);
+    if (threads === '1' && isGroupable(sort)) {
+      return listConversations(sid, email, folder, page, pageSize, filter, sort);
+    }
     return listMessages(sid, email, folder, page, pageSize, filter, sort);
   });
 
   app.get('/api/mail/search', async (req) => {
     const { sid, email } = authed(req);
-    const { folder, q, page, pageSize, filter, sort } = searchQuerySchema.parse(req.query);
+    const { folder, q, page, pageSize, filter, sort, threads } = searchQuerySchema.parse(req.query);
+    if (threads === '1' && isGroupable(sort)) {
+      return listConversations(sid, email, folder, page, pageSize, filter, sort, q);
+    }
     return searchMessages(sid, email, folder, q, page, pageSize, filter, sort);
   });
 
@@ -170,9 +196,18 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/mail/message-uids', async (req) => {
     const { sid, email } = authed(req);
-    const { folder, q, filter } = uidsQuerySchema.parse(req.query);
-    const uids = await listMessageUids(sid, email, folder, filter, q);
-    return { uids };
+    const { folder, q, filter, threads } = uidsQuerySchema.parse(req.query);
+    const list = threads === '1' ? listConversationUids : listMessageUids;
+    return { uids: await list(sid, email, folder, filter, q) };
+  });
+
+  // Every message of the conversation that the given message belongs to.
+  app.get('/api/mail/conversation', async (req, reply) => {
+    const { sid, email } = authed(req);
+    const { folder, uid } = conversationQuerySchema.parse(req.query);
+    const conversation = await getConversation(sid, email, folder, uid);
+    if (!conversation) return reply.code(404).send({ error: 'not_found' });
+    return conversation;
   });
 
   app.get('/api/mail/message/:folder/:uid', async (req, reply) => {

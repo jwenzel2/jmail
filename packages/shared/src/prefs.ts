@@ -64,6 +64,8 @@ export const mailboxPrefsSchema = z.object({
     .refine((v) => (MAIL_PAGE_SIZE_OPTIONS as readonly number[]).includes(v))
     .default(50),
   defaultSort: messageListSortSchema.default('dateDesc'),
+  /** Group messages into conversations in date-sorted lists. */
+  conversations: z.boolean().default(true),
   confirmDelete: z.boolean().default(false),
   emptyTrashOnLogout: z.boolean().default(false),
 });

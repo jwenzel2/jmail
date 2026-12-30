@@ -12,6 +12,7 @@ import {
 import { IconArrowLeft, IconMenu2, IconPencil, IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
 import { ComposeWindow } from './compose/ComposeWindow';
+import { ConversationView } from './ConversationView';
 import { FolderTree } from './FolderTree';
 import { MessageList } from './MessageList';
 import { MessageView } from './MessageView';
@@ -56,7 +57,9 @@ export function MobileMailbox() {
             </Text>
           </Group>
           <Box style={{ flex: 1, minHeight: 0 }}>
-            {mb.message.isLoading ? (
+            {mb.isConversation && selectedUid !== null ? (
+              <ConversationView key={`${folder}:${selectedUid}`} mb={mb} uid={selectedUid} />
+            ) : mb.message.isLoading ? (
               <Center h="100%">
                 <Loader />
               </Center>
@@ -117,6 +120,7 @@ export function MobileMailbox() {
             <MessageList
               messages={mb.messages}
               total={mb.total}
+              grouped={mb.grouped}
               page={mb.page}
               pageSize={mb.pageSize}
               filter={mb.filter}

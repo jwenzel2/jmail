@@ -35,6 +35,17 @@ export const mailAddressSchema = z.object({
 });
 export type MailAddress = z.infer<typeof mailAddressSchema>;
 
+/** The conversation a list row stands for, when messages are grouped. */
+export const messageThreadSchema = z.object({
+  /** Messages in the conversation, including related ones in other folders (Sent, …). */
+  count: z.number().int().positive(),
+  /** The conversation's messages in the listed folder, oldest first. */
+  uids: z.array(z.number().int().positive()),
+  /** Distinct senders, in the order they first wrote. */
+  participants: z.array(mailAddressSchema),
+});
+export type MessageThread = z.infer<typeof messageThreadSchema>;
+
 /** Lightweight row for the message-list pane. */
 export const messageSummarySchema = z.object({
   uid: z.number().int().positive(),
@@ -49,6 +60,11 @@ export const messageSummarySchema = z.object({
   /** Short snippet of the body for the list preview. */
   preview: z.string(),
   size: z.number().int().nonnegative(),
+  /**
+   * Set in grouped listings. The row is then the conversation's newest message
+   * in the folder; `seen` and `flagged` describe the whole conversation.
+   */
+  thread: messageThreadSchema.optional(),
 });
 export type MessageSummary = z.infer<typeof messageSummarySchema>;
 
@@ -83,8 +99,20 @@ export const messageListResponseSchema = z.object({
   page: z.number().int().positive(),
   pageSize: z.number().int().positive(),
   messages: z.array(messageSummarySchema),
+  /** True when rows (and `total`) are conversations rather than messages. */
+  grouped: z.boolean().optional(),
 });
 export type MessageListResponse = z.infer<typeof messageListResponseSchema>;
+
+/** A message of an opened conversation; `folder` may differ from the listed one. */
+export const conversationMessageSchema = messageSummarySchema.extend({ folder: z.string() });
+export type ConversationMessage = z.infer<typeof conversationMessageSchema>;
+
+export const conversationSchema = z.object({
+  /** Oldest first. */
+  messages: z.array(conversationMessageSchema),
+});
+export type Conversation = z.infer<typeof conversationSchema>;
 
 export const attachmentMetaSchema = z.object({
   /** Stable id within the message (content-id or part path). */
