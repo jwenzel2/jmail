@@ -17,6 +17,10 @@ interface Pooled {
   mutex: Promise<unknown>;
   lastUsed: number;
   createdAt: number;
+  /** Operations running or queued on this connection. */
+  active: number;
+  /** Replaced by a newer connection; closed once `active` reaches 0. */
+  retired: boolean;
 }
 
 const pool = new Map<string, Pooled>();
@@ -101,8 +105,13 @@ async function acquire(
     return { entry: existing, reused: true };
   }
   if (existing) {
-    try { existing.client.close(); } catch { /* ignore */ }
+    // Too old for new work, but let what it's already doing (a slow search)
+    // finish: closing it now would fail that request.
     poolMap.delete(sid);
+    existing.retired = true;
+    if (existing.active === 0 || !existing.client.usable) {
+      try { existing.client.close(); } catch { /* ignore */ }
+    }
   }
   if (!imapConfigured()) throw new Error('imap_not_configured');
 
@@ -117,7 +126,15 @@ async function acquire(
       if (!token) throw new Error('no_access_token');
       const client = await connect(email, token);
       const now = Date.now();
-      const entry: Pooled = { client, email, mutex: Promise.resolve(), lastUsed: now, createdAt: now };
+      const entry: Pooled = {
+        client,
+        email,
+        mutex: Promise.resolve(),
+        lastUsed: now,
+        createdAt: now,
+        active: 0,
+        retired: false,
+      };
       client.on('close', () => {
         if (poolMap.get(sid)?.client === client) poolMap.delete(sid);
       });
@@ -143,6 +160,7 @@ async function withPool<T>(
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const { entry, reused } = await acquire(poolMap, sid, email);
+    entry.active++;
     const run = entry.mutex.then(() => {
       entry.lastUsed = Date.now();
       return fn(entry.client);
@@ -163,6 +181,12 @@ async function withPool<T>(
       }
       if (reused && attempt === 0) continue;
       throw err;
+    } finally {
+      entry.active--;
+      entry.lastUsed = Date.now();
+      if (entry.retired && entry.active === 0) {
+        try { entry.client.close(); } catch { /* ignore */ }
+      }
     }
   }
 }
@@ -321,7 +345,7 @@ const sweeper = setInterval(() => {
   const now = Date.now();
   for (const poolMap of [pool, searchPool]) {
     for (const [sid, entry] of poolMap) {
-      if (now - entry.lastUsed > IDLE_MS) {
+      if (entry.active === 0 && now - entry.lastUsed > IDLE_MS) {
         poolMap.delete(sid);
         try { entry.client.close(); } catch { /* ignore */ }
       }

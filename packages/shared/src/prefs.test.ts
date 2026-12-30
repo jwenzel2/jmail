@@ -12,6 +12,7 @@ describe('user prefs', () => {
     const prefs = userPrefsSchema.parse({});
     expect(prefs.mailbox.pageSize).toBe(50);
     expect(prefs.reading.remoteImages).toBe('block');
+    expect(prefs.appearance.timeFormat).toBe('12h');
     expect(prefs.notifications.newMail.soundId).toBe('builtin:chime');
     expect(prefs.notifications.reminder.volume).toBe(0.7);
   });

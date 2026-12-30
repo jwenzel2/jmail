@@ -12,7 +12,7 @@ import type {
 import type { Readable } from 'node:stream';
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
-import { getFolderByRole } from './folders.js';
+import { getFolderByRole, isJunkFolder } from './folders.js';
 import { openMailbox, withImap, withSearchImap } from './imapPool.js';
 import { isRspamdConfigured, learn, type LearnClass } from '../services/rspamd.js';
 import { sanitizeEmailHtml } from './sanitize.js';
@@ -732,6 +732,7 @@ export async function listMessages(
 /**
  * Fetches and parses a single message. Marks it \Seen unless `peek` is set
  * (the body is always fetched with BODY.PEEK, so peeking leaves flags alone).
+ * Links in Junk messages are removed.
  */
 export async function getMessage(
   sid: string,
@@ -740,6 +741,7 @@ export async function getMessage(
   uid: number,
   { peek = false }: { peek?: boolean } = {},
 ): Promise<MessageDetail | null> {
+  const disableLinks = await isJunkFolder(sid, email, folder);
   return withImap(sid, email, async (client) => {
     const lock = await openMailbox(client, folder);
     try {
@@ -770,9 +772,9 @@ export async function getMessage(
       }
 
       const html = parsed.html
-        ? sanitizeEmailHtml(parsed.html)
+        ? sanitizeEmailHtml(parsed.html, { disableLinks })
         : parsed.textAsHtml
-          ? sanitizeEmailHtml(parsed.textAsHtml)
+          ? sanitizeEmailHtml(parsed.textAsHtml, { disableLinks })
           : null;
       const env = msg.envelope;
       const date = parseMessageHeaderDate(parsed.date);
@@ -1114,30 +1116,57 @@ export async function listMessageUids(
   return res.messages.map((m) => m.uid);
 }
 
-/** Search fields, in the order results are grouped. */
+/** Search fields, in the order results are shown. */
 export const SEARCH_GROUPS = ['subject', 'body', 'to', 'from'] as const;
 export type SearchGroup = (typeof SEARCH_GROUPS)[number];
-export type GroupedSearch = Record<SearchGroup, MessageSummary[]>;
 
-/** Most messages returned for each group. */
-const GROUP_LIMIT = 100;
+/** The quick groups, in the order a message matching several is assigned. */
+const HEADER_GROUPS = ['subject', 'to', 'from'] as const;
+type HeaderGroup = (typeof HEADER_GROUPS)[number];
+
+/** Matches returned per group and page. */
+export const SEARCH_PAGE_SIZE = 20;
+
+/** One group's page of matches, newest first. `next` continues it; null at the end. */
+export interface SearchGroupPage {
+  messages: MessageSummary[];
+  next: string | null;
+}
+export type GroupedSearch = Partial<Record<SearchGroup, SearchGroupPage>>;
 
 /**
- * Puts each UID in the first group (in SEARCH_GROUPS order) whose search
- * matched it, keeping the newest GROUP_LIMIT of each group.
+ * Puts each UID in the first header group whose search matched it, following
+ * `order` (the folder's UIDs, newest first).
  */
 export function assignSearchGroups(
-  hits: Record<SearchGroup, number[]>,
-  limit = GROUP_LIMIT,
-): Record<SearchGroup, number[]> {
-  const taken = new Set<number>();
-  const out = {} as Record<SearchGroup, number[]>;
-  for (const group of SEARCH_GROUPS) {
-    const uids = [...new Set(hits[group])].filter((uid) => !taken.has(uid)).sort((a, b) => b - a);
-    out[group] = uids.slice(0, limit);
-    for (const uid of uids) taken.add(uid);
+  hits: Record<HeaderGroup, readonly number[]>,
+  order: readonly number[],
+): Record<HeaderGroup, number[]> {
+  const sets = HEADER_GROUPS.map((group) => [group, new Set(hits[group])] as const);
+  const out: Record<HeaderGroup, number[]> = { subject: [], to: [], from: [] };
+  for (const uid of order) {
+    const match = sets.find(([, uids]) => uids.has(uid));
+    if (match) out[match[0]].push(uid);
   }
   return out;
+}
+
+/** Compact IMAP UID set ("1:3,7") for the given UIDs. */
+export function toUidSet(uids: readonly number[]): string {
+  const sorted = [...uids].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let last = start;
+  if (start === undefined || last === undefined) return '';
+  for (const uid of sorted.slice(1)) {
+    if (uid !== last + 1) {
+      ranges.push(start === last ? `${start}` : `${start}:${last}`);
+      start = uid;
+    }
+    last = uid;
+  }
+  ranges.push(start === last ? `${start}` : `${start}:${last}`);
+  return ranges.join(',');
 }
 
 function addressMatches(list: MailAddress[], q: string): boolean {
@@ -1147,19 +1176,190 @@ function addressMatches(list: MailAddress[], q: string): boolean {
 }
 
 /** In-memory match of a cached summary against one header group. */
-function summaryMatches(m: MessageSummary, group: SearchGroup, q: string): boolean {
+function summaryMatches(m: MessageSummary, group: HeaderGroup, q: string): boolean {
   if (group === 'subject') return m.subject.toLowerCase().includes(q);
-  if (group === 'to') return addressMatches(m.to, q);
-  if (group === 'from') return addressMatches(m.from, q);
-  return false;
+  return addressMatches(group === 'to' ? m.to : m.from, q);
+}
+
+function newestFirst(messages: readonly MessageSummary[]): number[] {
+  return [...messages].sort((a, b) => compareDate(b, a) || b.uid - a.uid).map((m) => m.uid);
+}
+
+/** Every UID of the selected folder, newest first by date (by UID if the server can't SORT). */
+async function folderOrder(
+  client: ImapFlow,
+  sid: string,
+  email: string,
+  folder: string,
+): Promise<number[]> {
+  const known = readOrder(sid, email, folder, 'dateDesc');
+  if (known) return known;
+  const sorted = await serverSortedUids(client, 'dateDesc');
+  if (sorted) {
+    writeOrder(sid, email, folder, 'dateDesc', sorted);
+    return sorted;
+  }
+  const cached = readCache(sid, email, folder, 'all');
+  if (cached) return newestFirst(cached);
+  const all = (await client.search({ all: true }, { uid: true })) || [];
+  return all.sort((a, b) => b - a);
+}
+
+/** Summaries for `uids` in that order, from the cached listing where possible. */
+async function summariesFor(
+  client: ImapFlow,
+  sid: string,
+  email: string,
+  folder: string,
+  uids: readonly number[],
+): Promise<MessageSummary[]> {
+  const wanted = new Set(uids);
+  const byUid = new Map<number, MessageSummary>();
+  for (const m of readCache(sid, email, folder, 'all') ?? []) {
+    if (wanted.has(m.uid)) byUid.set(m.uid, m);
+  }
+  const missing = uids.filter((uid) => !byUid.has(uid));
+  if (missing.length > 0) {
+    for await (const msg of client.fetch(missing, summaryFetchQuery, { uid: true })) {
+      if (isMessageRow(msg)) byUid.set(msg.uid, toSummary(msg));
+    }
+  }
+  return orderedPage(uids, byUid);
+}
+
+async function searchHeaderGroups(
+  sid: string,
+  email: string,
+  folder: string,
+  q: string,
+  groups: readonly HeaderGroup[],
+  limit: number,
+  cursor: string | undefined,
+): Promise<GroupedSearch> {
+  const start = cursor ? Number.parseInt(cursor, 10) : 0;
+  // Earlier groups claim their matches first, so they are always searched too.
+  const needed = HEADER_GROUPS.filter(
+    (_group, i) => i <= Math.max(...groups.map((g) => HEADER_GROUPS.indexOf(g))),
+  );
+  const hits: Record<HeaderGroup, number[]> = { subject: [], to: [], from: [] };
+  const result: GroupedSearch = {};
+  const nextOf = (total: number) => (start + limit < total ? `${start + limit}` : null);
+
+  const cached = readCache(sid, email, folder, 'all');
+  if (cached) {
+    const lower = q.toLowerCase();
+    for (const group of needed) {
+      hits[group] = cached.filter((m) => summaryMatches(m, group, lower)).map((m) => m.uid);
+    }
+    const assigned = assignSearchGroups(hits, newestFirst(cached));
+    const byUid = new Map(cached.map((m) => [m.uid, m]));
+    for (const group of groups) {
+      result[group] = {
+        messages: orderedPage(assigned[group].slice(start, start + limit), byUid),
+        next: nextOf(assigned[group].length),
+      };
+    }
+    return result;
+  }
+
+  return withImap(sid, email, async (client) => {
+    const lock = await openMailbox(client, folder);
+    try {
+      for (const group of needed) {
+        hits[group] = (await client.search({ [group]: q }, { uid: true })) || [];
+      }
+      if (needed.every((group) => hits[group].length === 0)) {
+        for (const group of groups) result[group] = { messages: [], next: null };
+        return result;
+      }
+      const assigned = assignSearchGroups(hits, await folderOrder(client, sid, email, folder));
+      for (const group of groups) {
+        const page = assigned[group].slice(start, start + limit);
+        result[group] = {
+          messages: await summariesFor(client, sid, email, folder, page),
+          next: nextOf(assigned[group].length),
+        };
+      }
+      return result;
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+/** Stop scanning message bodies after this long; the client continues from `next`. */
+const BODY_SCAN_BUDGET_MS = 8_000;
+const BODY_SCAN_MIN = 25;
+const BODY_SCAN_START = 200;
+const BODY_SCAN_MAX = 2_000;
+
+/**
+ * Finds messages whose body matches, scanning the folder newest first in
+ * slices. Without a full-text index the server reads every message it scans,
+ * so one search over a large folder can outlast proxy and client timeouts.
+ * Each call therefore stops at `limit` matches or when its time budget is
+ * spent, possibly with fewer (or no) matches, and `next` resumes the scan.
+ * Messages already found by a header group are left out.
+ */
+async function searchBodyGroup(
+  sid: string,
+  email: string,
+  folder: string,
+  q: string,
+  limit: number,
+  cursor: string | undefined,
+): Promise<SearchGroupPage> {
+  return withSearchImap(sid, email, async (client) => {
+    const lock = await openMailbox(client, folder);
+    try {
+      const order = await folderOrder(client, sid, email, folder);
+      // The cursor is "<position>.<last scanned uid>": the UID still finds the
+      // place after mail arrived or was deleted, the position is the fallback.
+      const [position, lastUid] = (cursor ?? '0').split('.').map(Number);
+      const lastIndex = lastUid === undefined ? -1 : order.indexOf(lastUid);
+      let next = lastIndex >= 0 ? lastIndex + 1 : (position ?? 0);
+
+      const found: number[] = [];
+      const deadline = Date.now() + BODY_SCAN_BUDGET_MS;
+      let size = BODY_SCAN_START;
+      while (next < order.length && found.length < limit) {
+        const slice = order.slice(next, next + size);
+        const startedAt = Date.now();
+        const hits = new Set(
+          (await client.search(
+            {
+              uid: toUidSet(slice),
+              body: q,
+              not: { or: HEADER_GROUPS.map((group) => ({ [group]: q })) },
+            },
+            { uid: true },
+          )) || [],
+        );
+        for (const uid of slice) {
+          if (found.length >= limit) break;
+          if (hits.has(uid)) found.push(uid);
+          next++;
+        }
+        const now = Date.now();
+        if (now >= deadline) break;
+        if (now - startedAt < 500) size = Math.min(size * 2, BODY_SCAN_MAX);
+        else if (now - startedAt > 3_000) size = Math.max(size >> 1, BODY_SCAN_MIN);
+      }
+
+      return {
+        messages: await summariesFor(client, sid, email, folder, found),
+        next: next < order.length ? `${next}.${order[next - 1] ?? 0}` : null,
+      };
+    } finally {
+      lock.release();
+    }
+  });
 }
 
 /**
- * Searches a folder for `query` in the given fields and returns the matches
- * grouped by the field that matched. A message appears once, in its first
- * matching group. Subject, To and From are matched against the cached folder
- * listing when there is one; body searches always go to the IMAP server and
- * can be slow on large folders without a full-text index.
+ * Searches a folder for `query` in the given fields. Each field's matches come
+ * back newest first, `limit` at a time, with a cursor for the following page;
+ * a message appears in one group only. `cursor` applies to a single field.
  */
 export async function searchMessagesGrouped(
   sid: string,
@@ -1167,60 +1367,15 @@ export async function searchMessagesGrouped(
   folder: string,
   query: string,
   fields: readonly SearchGroup[] = SEARCH_GROUPS,
-): Promise<Partial<GroupedSearch>> {
+  { limit = SEARCH_PAGE_SIZE, cursor }: { limit?: number; cursor?: string | undefined } = {},
+): Promise<GroupedSearch> {
   const q = query.trim();
-  const lower = q.toLowerCase();
-  const wantedFields = SEARCH_GROUPS.filter((group) => fields.includes(group));
-  const hits: Record<SearchGroup, number[]> = { subject: [], body: [], to: [], from: [] };
-  const byUid = new Map<number, MessageSummary>();
-
-  const cached = readCache(sid, email, folder, 'all');
-  const imapFields = wantedFields.filter((group) => group === 'body' || !cached);
-  if (cached) {
-    for (const m of cached) byUid.set(m.uid, m);
-    for (const group of wantedFields) {
-      if (group === 'body') continue;
-      hits[group] = cached.filter((m) => summaryMatches(m, group, lower)).map((m) => m.uid);
-    }
-  }
-
-  if (imapFields.length > 0) {
-    // A body search can run for a long time, so it gets the dedicated search
-    // connection; quick header searches use the main one so they never queue
-    // behind it.
-    const run = imapFields.includes('body') ? withSearchImap : withImap;
-    await run(sid, email, async (client) => {
-      const lock = await openMailbox(client, folder);
-      try {
-        for (const group of imapFields) {
-          hits[group] = (await client.search({ [group]: q }, { uid: true })) || [];
-        }
-        const missing = [...new Set(imapFields.flatMap((group) => hits[group]))].filter(
-          (uid) => !byUid.has(uid),
-        );
-        // Only the newest matches are shown, so only those are fetched.
-        missing.sort((a, b) => b - a).splice(GROUP_LIMIT * imapFields.length);
-        if (missing.length > 0) {
-          for await (const msg of client.fetch(missing, summaryFetchQuery, { uid: true })) {
-            if (isMessageRow(msg)) {
-              const summary = toSummary(msg);
-              byUid.set(summary.uid, summary);
-            }
-          }
-        }
-      } finally {
-        lock.release();
-      }
-    });
-  }
-
-  const groups = assignSearchGroups(hits);
-  const result: Partial<GroupedSearch> = {};
-  for (const group of wantedFields) {
-    result[group] = groups[group]
-      .map((uid) => byUid.get(uid))
-      .filter((m): m is MessageSummary => m !== undefined)
-      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || b.uid - a.uid);
-  }
-  return result;
+  const headerFields = HEADER_GROUPS.filter((group) => fields.includes(group));
+  const [headers, body] = await Promise.all([
+    headerFields.length > 0
+      ? searchHeaderGroups(sid, email, folder, q, headerFields, limit, cursor)
+      : {},
+    fields.includes('body') ? searchBodyGroup(sid, email, folder, q, limit, cursor) : undefined,
+  ]);
+  return body ? { ...headers, body } : headers;
 }

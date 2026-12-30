@@ -76,3 +76,9 @@ export async function getFolderByRole(
   folderRoleCache.set(key, { roles, ts: Date.now() });
   return roles.get(role) ?? null;
 }
+
+/** Whether `path` is the Junk folder, by its special-use role or else by its name. */
+export async function isJunkFolder(sid: string, email: string, path: string): Promise<boolean> {
+  if (/(?:^|[/.])(?:junk|spam)$/i.test(path)) return true;
+  return (await getFolderByRole(sid, email, 'junk')) === path;
+}

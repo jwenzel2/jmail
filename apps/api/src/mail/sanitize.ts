@@ -5,8 +5,12 @@ import sanitizeHtml from 'sanitize-html';
  * dangerous URL schemes. Remote-content *loading* (tracking pixels) is blocked
  * separately by a Content-Security-Policy on the sandboxed iframe in the SPA,
  * so we keep <img> tags here and let the client decide whether to load them.
+ * `disableLinks` (Junk messages) drops every link target, leaving the text.
  */
-export function sanitizeEmailHtml(html: string): string {
+export function sanitizeEmailHtml(
+  html: string,
+  { disableLinks = false }: { disableLinks?: boolean } = {},
+): string {
   const sanitized = sanitizeHtml(html, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img',
@@ -42,7 +46,7 @@ export function sanitizeEmailHtml(html: string): string {
         'rowspan',
         'title',
       ],
-      a: ['href', 'name', 'target', 'rel'],
+      a: disableLinks ? [] : ['href', 'name', 'target', 'rel'],
       img: ['src', 'alt', 'width', 'height', 'title'],
       font: ['color', 'face', 'size'],
       table: ['border', 'cellpadding', 'cellspacing', 'width', 'bgcolor'],

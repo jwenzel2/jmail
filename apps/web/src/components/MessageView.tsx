@@ -183,6 +183,12 @@ export function MessageView({
 
       <Divider />
 
+      {isJunk && message.html ? (
+        <Text size="xs" c="dimmed" px="md" py={6}>
+          This message is in Junk, so its links are turned off.
+        </Text>
+      ) : null}
+
       {hasRemote && !showImages ? (
         <Alert
           color="yellow"

@@ -29,4 +29,13 @@ describe('sanitizeEmailHtml', () => {
     const out = sanitizeEmailHtml('<style>p{}</style ><img src=x onerror=alert(1)></style>');
     expect(out).not.toContain('onerror');
   });
+
+  it('removes every link target when links are disabled', () => {
+    const out = sanitizeEmailHtml(
+      '<a href="https://phish.example/x"><b>Click</b></a> <a href="mailto:a@b.c">Mail</a> <a href="tel:1">Call</a>',
+      { disableLinks: true },
+    );
+    expect(out).not.toMatch(/href|phish\.example|mailto:|tel:/);
+    expect(out).toContain('<b>Click</b>');
+  });
 });

@@ -16,7 +16,7 @@ export function formatAddressFull(addr: MailAddress): string {
 /** The appearance prefs that affect how dates and times are rendered. */
 export type DateDisplayPrefs = Pick<UserPrefs['appearance'], 'timeFormat' | 'dateFormat'>;
 
-const DEFAULT_DISPLAY: DateDisplayPrefs = { timeFormat: 'auto', dateFormat: 'locale' };
+const DEFAULT_DISPLAY: DateDisplayPrefs = { timeFormat: '12h', dateFormat: 'locale' };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -59,15 +59,22 @@ export function formatDate(
   }
 }
 
-/** Compact date for the message list: time today, weekday this week, else date. */
-export function formatListDate(iso: string, prefs: DateDisplayPrefs = DEFAULT_DISPLAY): string {
+/**
+ * Compact date for the message list: the time today, the weekday for the six
+ * days before, then month and day, with the year once it's a year or more old.
+ */
+export function formatListDate(
+  iso: string,
+  prefs: DateDisplayPrefs = DEFAULT_DISPLAY,
+  now: Date = new Date(),
+): string {
   const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return formatTime(d, prefs);
-  const diffDays = (now.getTime() - d.getTime()) / 86_400_000;
-  if (diffDays < 7) return d.toLocaleDateString(undefined, { weekday: 'short' });
-  return formatDate(d, prefs, { withYear: d.getFullYear() !== now.getFullYear() });
+  const day = (value: Date, years = 0) =>
+    new Date(value.getFullYear() - years, value.getMonth(), value.getDate()).getTime();
+  const age = Math.round((day(now) - day(d)) / 86_400_000);
+  if (age === 0) return formatTime(d, prefs);
+  if (age > 0 && age < 7) return d.toLocaleDateString(undefined, { weekday: 'short' });
+  return formatDate(d, prefs, { withYear: day(d) <= day(now, 1) });
 }
 
 export function formatFullDate(iso: string, prefs: DateDisplayPrefs = DEFAULT_DISPLAY): string {

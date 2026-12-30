@@ -23,6 +23,7 @@ import {
   searchMessages,
   searchMessagesGrouped,
   SEARCH_GROUPS,
+  SEARCH_PAGE_SIZE,
   streamAttachment,
 } from '../mail/messages.js';
 import { pipeline } from 'node:stream/promises';
@@ -59,18 +60,30 @@ const searchQuerySchema = z.object({
   sort: messageListSortSchema.default('dateDesc'),
 });
 
-const groupedSearchQuerySchema = z.object({
-  folder: z.string().default('INBOX'),
-  q: z.string().trim().min(1).max(200),
-  // Comma-separated subset of subject,body,to,from; all of them by default.
-  fields: z
-    .string()
-    .optional()
-    .transform((v) => (v ? v.split(',').map((f) => f.trim()) : [...SEARCH_GROUPS]))
-    .pipe(z.array(z.enum(SEARCH_GROUPS)).min(1)),
-  // Whether to include matching address-book contacts.
-  contacts: z.enum(['0', '1']).default('1'),
-});
+const groupedSearchQuerySchema = z
+  .object({
+    folder: z.string().default('INBOX'),
+    q: z.string().trim().min(1).max(200),
+    // Comma-separated subset of subject,body,to,from; all of them by default.
+    fields: z
+      .string()
+      .optional()
+      .transform((v) => (v ? v.split(',').map((f) => f.trim()) : [...SEARCH_GROUPS]))
+      .pipe(z.array(z.enum(SEARCH_GROUPS)).min(1)),
+    // Whether to include matching address-book contacts.
+    contacts: z.enum(['0', '1']).default('1'),
+    // Matches per field.
+    limit: z.coerce.number().int().positive().max(100).default(SEARCH_PAGE_SIZE),
+    // Continues one field from the `next` value of its previous page.
+    cursor: z
+      .string()
+      .regex(/^\d{1,10}(\.\d{1,10})?$/)
+      .optional(),
+  })
+  .refine((query) => !query.cursor || query.fields.length === 1, {
+    path: ['cursor'],
+    message: 'cursor needs exactly one field',
+  });
 
 const uidsQuerySchema = z.object({
   folder: z.string().default('INBOX'),
@@ -134,17 +147,25 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
     return searchMessages(sid, email, folder, q, page, pageSize, filter, sort);
   });
 
-  // Grouped search: subject, body, to and from matches in this folder, plus
-  // the address-book contacts that match.
+  // Grouped search: subject, body, to and from matches in this folder, plus the
+  // address-book contacts that match. `next` holds each field's cursor for
+  // loading more (null when there are no more matches).
   app.get('/api/mail/search/grouped', async (req) => {
     const { sid, email } = authed(req);
     const query = groupedSearchQuerySchema.parse(req.query);
-    const { folder, q, fields } = query;
+    const { folder, q, fields, limit, cursor } = query;
     const [groups, contacts] = await Promise.all([
-      searchMessagesGrouped(sid, email, folder, q, fields),
+      searchMessagesGrouped(sid, email, folder, q, fields, { limit, cursor }),
       query.contacts === '1' ? listContacts(req.currentUser!.id, q) : Promise.resolve([]),
     ]);
-    return { folder, query: q, ...groups, contacts };
+    const pages = Object.entries(groups);
+    return {
+      folder,
+      query: q,
+      ...Object.fromEntries(pages.map(([group, page]) => [group, page.messages])),
+      next: Object.fromEntries(pages.map(([group, page]) => [group, page.next])),
+      contacts,
+    };
   });
 
   app.get('/api/mail/message-uids', async (req) => {

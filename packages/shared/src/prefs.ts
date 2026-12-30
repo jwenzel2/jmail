@@ -40,7 +40,7 @@ const soundPrefSchema = (soundId: string) =>
 export const appearancePrefsSchema = z.object({
   colorScheme: z.enum(['light', 'dark', 'auto']).default('auto'),
   /** `auto` follows the browser locale. */
-  timeFormat: z.enum(['auto', '12h', '24h']).default('auto'),
+  timeFormat: z.enum(['auto', '12h', '24h']).default('12h'),
   /** `locale` follows the browser locale; the others are fixed numeric orders. */
   dateFormat: z.enum(['locale', 'iso', 'dmy', 'mdy']).default('locale'),
   /** First day of the week: 0 = Sunday, 1 = Monday, 6 = Saturday. */
