@@ -101,6 +101,8 @@ export const messageListResponseSchema = z.object({
   messages: z.array(messageSummarySchema),
   /** True when rows (and `total`) are conversations rather than messages. */
   grouped: z.boolean().optional(),
+  /** True while conversations may still be missing messages. Ask again shortly. */
+  incomplete: z.boolean().optional(),
 });
 export type MessageListResponse = z.infer<typeof messageListResponseSchema>;
 

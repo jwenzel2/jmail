@@ -62,8 +62,8 @@ const sweeper = setInterval(() => {
   for (const [key, index] of indexes) {
     if (now - index.lastUsed > INDEX_IDLE_MS) indexes.delete(key);
   }
-  for (const [key, time] of failedAt) {
-    if (now - time > FAILED_RETRY_MS) failedAt.delete(key);
+  for (const [key, failure] of failures) {
+    if (now - failure.at > FAILED_RETRY_MS) failures.delete(key);
   }
 }, 60_000);
 sweeper.unref();
@@ -173,7 +173,7 @@ async function relatedFolders(sid: string, email: string, folder: string): Promi
 }
 
 /** Spares related folders a second check when several requests come at once. */
-const RELATED_FRESH_MS = 2_000;
+const RELATED_FRESH_MS = 5_000;
 /**
  * How long a request waits for a folder that hasn't been read yet, or that just
  * got mail from jmail itself, before going on without it.
@@ -185,10 +185,14 @@ const FIRST_READ_WAIT_MS = 1_500;
  * already known is shown and the check counts for the next request.
  */
 const RECHECK_WAIT_MS = 150;
-/** Leaves a folder that couldn't be read alone for a while: each try costs a reconnect. */
+/**
+ * Leaves a folder that repeatedly couldn't be read alone for a while, as each try
+ * costs a reconnect. One failure can just be a dropped connection.
+ */
 const FAILED_RETRY_MS = 60_000;
+const FAILED_LIMIT = 2;
 const syncing = new Map<string, Promise<void>>();
-const failedAt = new Map<string, number>();
+const failures = new Map<string, { count: number; at: number }>();
 
 /** Makes the next listing check every folder again. Call after adding mail to one. */
 export function expireConversationFolders(sid: string, email: string): void {
@@ -207,13 +211,14 @@ function syncInBackground(sid: string, email: string, folder: string): Promise<v
       const lock = await openMailbox(client, folder);
       try {
         await syncIndex(client, sid, email, folder);
+        failures.delete(key);
       } finally {
         lock.release();
       }
     })
       // Best effort: the conversation just lacks that folder until the next try.
       .catch(() => {
-        failedAt.set(key, Date.now());
+        failures.set(key, { count: (failures.get(key)?.count ?? 0) + 1, at: Date.now() });
       })
       .finally(() => syncing.delete(key));
     syncing.set(key, running);
@@ -233,20 +238,34 @@ async function waitAtMost(ms: number, work: Promise<unknown>): Promise<void> {
   clearTimeout(timer);
 }
 
-/** Checks related folders for new mail, without holding up the request for long. */
-async function refreshRelated(sid: string, email: string, related: string[]): Promise<void> {
-  await Promise.all(
+/**
+ * Checks related folders for new mail, without holding up the request for long.
+ * Returns whether all of them are up to date.
+ */
+async function refreshRelated(sid: string, email: string, related: string[]): Promise<boolean> {
+  const current = await Promise.all(
     related.map(async (folder) => {
       const index = readIndex(sid, email, folder);
-      if (index && Date.now() - index.syncedAt < RELATED_FRESH_MS) return;
-      const failed = failedAt.get(indexKey(sid, email, folder));
-      if (failed !== undefined && Date.now() - failed < FAILED_RETRY_MS) return;
+      if (index && Date.now() - index.syncedAt < RELATED_FRESH_MS) return true;
+      const failure = failures.get(indexKey(sid, email, folder));
+      if (
+        failure &&
+        failure.count >= FAILED_LIMIT &&
+        Date.now() - failure.at < FAILED_RETRY_MS
+      ) {
+        return true; // Nothing more to come any time soon.
+      }
+      let done = false;
       await waitAtMost(
         index && index.syncedAt > 0 ? RECHECK_WAIT_MS : FIRST_READ_WAIT_MS,
-        syncInBackground(sid, email, folder),
+        syncInBackground(sid, email, folder).then(() => {
+          done = true;
+        }),
       );
+      return done && readIndex(sid, email, folder) !== undefined;
     }),
   );
+  return current.every(Boolean);
 }
 
 // ── Grouping ─────────────────────────────────────────────────────────────────
@@ -304,7 +323,7 @@ async function withThreads<T>(
   folder: string,
   filter: MessageListFilter,
   query: string,
-  fn: (threads: Thread[], client: ImapFlow) => Promise<T>,
+  fn: (threads: Thread[], client: ImapFlow, complete: boolean) => Promise<T>,
 ): Promise<T> {
   // All of this uses the pooled connections itself, so it has to finish before
   // one is taken below. The folder's own first read goes first, and stays off
@@ -313,7 +332,7 @@ async function withThreads<T>(
     ? undefined
     : syncInBackground(sid, email, folder);
   const related = await relatedFolders(sid, email, folder);
-  await Promise.all([firstRead, refreshRelated(sid, email, related)]);
+  const [complete] = await Promise.all([refreshRelated(sid, email, related), firstRead]);
   const matching =
     filter === 'all' && !query.trim()
       ? null
@@ -327,6 +346,7 @@ async function withThreads<T>(
       return await fn(
         matching ? threads.filter((t) => t.own.some((m) => matching.has(m.uid))) : threads,
         client,
+        complete,
       );
     } finally {
       lock.release();
@@ -339,7 +359,7 @@ async function withThreads<T>(
  * with at least one matching message are listed, each in full.
  *
  * A large folder's first read can take seconds. Until it is done, browsing gets
- * the plain message list (without `grouped`), and clients ask again shortly.
+ * the plain message list, marked `incomplete` so that clients ask again shortly.
  */
 export async function listConversations(
   sid: string,
@@ -355,10 +375,15 @@ export async function listConversations(
     const firstRead = syncInBackground(sid, email, folder);
     await waitAtMost(FIRST_READ_WAIT_MS, firstRead);
     if (syncing.has(indexKey(sid, email, folder)) && !readIndex(sid, email, folder)) {
-      return listMessages(sid, email, folder, page, pageSize, filter, sort);
+      // Queue the related folders now, ahead of the full scan listMessages starts.
+      for (const path of await relatedFolders(sid, email, folder)) {
+        if (!readIndex(sid, email, path)) void syncInBackground(sid, email, path);
+      }
+      const plain = await listMessages(sid, email, folder, page, pageSize, filter, sort);
+      return { ...plain, incomplete: true };
     }
   }
-  return withThreads(sid, email, folder, filter, query, async (threads, client) => {
+  return withThreads(sid, email, folder, filter, query, async (threads, client, complete) => {
     const start = (page - 1) * pageSize;
     const shown = sortThreads(threads, sort).slice(start, start + pageSize);
     const uids = shown.flatMap((thread) => thread.own.map((member) => member.uid));
@@ -372,6 +397,7 @@ export async function listConversations(
       pageSize,
       messages: shown.flatMap((thread) => toRow(thread, summaries) ?? []),
       grouped: true,
+      ...(complete ? {} : { incomplete: true }),
     };
   });
 }
