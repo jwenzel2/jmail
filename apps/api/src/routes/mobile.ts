@@ -37,6 +37,7 @@ import {
 } from '../repositories/mobileAuth.js';
 import { upsertUser } from '../repositories/users.js';
 import { createSession, saveTokens } from '../repositories/sessions.js';
+import { userFromClaims } from '../services/oidcClaims.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const installationParams = z.object({ installationId: z.string().min(8).max(200) });
@@ -110,20 +111,11 @@ export async function mobileRoutes(app: FastifyInstance): Promise<void> {
       expectedState: tx.state,
       expectedNonce: tx.nonce,
     });
-    const claims = tokens.claims() as Record<string, unknown> | undefined;
-    if (!claims || typeof claims.sub !== 'string') {
+    const claims = tokens.claims();
+    if (!claims?.sub) {
       return reply.code(401).send({ error: 'no_subject_claim' });
     }
-    const email =
-      (typeof claims.email === 'string' && claims.email) ||
-      (typeof claims.preferred_username === 'string' && claims.preferred_username) ||
-      `${claims.sub}@unknown.invalid`;
-    const user = await upsertUser({
-      sub: claims.sub,
-      email,
-      displayName: typeof claims.name === 'string' ? claims.name : null,
-      isAdmin: false,
-    });
+    const user = await upsertUser(userFromClaims(claims, config.OIDC_ADMIN_CLAIM));
     const sid = await createSession(user.id);
     await saveTokens(sid, {
       accessToken: tokens.access_token,

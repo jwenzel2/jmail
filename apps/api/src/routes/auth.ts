@@ -13,6 +13,7 @@ import {
 } from '../oidc.js';
 import { upsertUser } from '../repositories/users.js';
 import { saveTokens } from '../repositories/sessions.js';
+import { userFromClaims } from '../services/oidcClaims.js';
 import { closeImap } from '../mail/imapPool.js';
 import { invalidateFolderCache } from '../mail/messages.js';
 
@@ -30,21 +31,6 @@ interface OidcTx {
   verifier: string;
   state: string;
   nonce: string;
-}
-
-/** Derives admin status from a configurable claim (boolean, string, or array). */
-function deriveIsAdmin(claims: Record<string, unknown>): boolean {
-  const key = config.OIDC_ADMIN_CLAIM;
-  if (!key) return false;
-  const value = claims[key];
-  if (Array.isArray(value)) return value.length > 0;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value.length > 0 && value !== 'false';
-  return false;
-}
-
-function asString(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
@@ -99,18 +85,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (!claims?.sub) {
       return reply.code(401).send({ error: 'no_subject_claim' });
     }
-    const claimRecord = claims as Record<string, unknown>;
-    const email =
-      asString(claimRecord.email) ??
-      asString(claimRecord.preferred_username) ??
-      `${claims.sub}@unknown.invalid`;
-
-    const user = await upsertUser({
-      sub: claims.sub,
-      email,
-      displayName: asString(claimRecord.name),
-      isAdmin: deriveIsAdmin(claimRecord),
-    });
+    const user = await upsertUser(userFromClaims(claims, config.OIDC_ADMIN_CLAIM));
 
     const sid = await app.startSession(reply, user.id);
     await saveTokens(sid, {
