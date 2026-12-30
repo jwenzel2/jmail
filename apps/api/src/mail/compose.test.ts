@@ -42,6 +42,9 @@ describe('threading helpers', () => {
     const block = 'Subject: hi\r\nReferences: <a@x>\r\n <b@x>\r\nFrom: me\r\n';
     expect(headerFromBlock(block, 'references')).toBe('<a@x> <b@x>');
     expect(headerFromBlock(block, 'in-reply-to')).toBeUndefined();
+    // Long ids often start on the line after the header name.
+    const wrapped = 'References:\r\n <a@x>\r\n <b@x>\r\n';
+    expect(headerFromBlock(wrapped, 'references')?.trim()).toBe('<a@x> <b@x>');
   });
 
   it('appends the parent to its reference chain once', () => {

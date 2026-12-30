@@ -12,6 +12,7 @@ import type {
 import type { Readable } from 'node:stream';
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { headerFromBlock } from './compose.js';
 import { getFolderByRole, isJunkFolder } from './folders.js';
 import { openMailbox, withImap, withSearchImap } from './imapPool.js';
 import { isRspamdConfigured, learn, type LearnClass } from '../services/rspamd.js';
@@ -61,28 +62,7 @@ export function parseMessageHeaderDate(value: Date | string | undefined): Date {
 }
 
 export function headerValue(headers: Buffer | undefined, name: string): string | undefined {
-  if (!headers) return undefined;
-  const target = name.toLocaleLowerCase();
-  let active: string | null = null;
-
-  for (const line of headers.toString('utf8').split(/\r?\n/)) {
-    if (/^\s/.test(line) && active !== null) {
-      active += ` ${line.trim()}`;
-      continue;
-    }
-
-    const separator = line.indexOf(':');
-    if (separator === -1) {
-      active = null;
-      continue;
-    }
-
-    const key = line.slice(0, separator).trim().toLocaleLowerCase();
-    active = key === target ? line.slice(separator + 1).trim() : null;
-    if (active) return active;
-  }
-
-  return undefined;
+  return headers ? headerFromBlock(headers.toString('utf8'), name)?.trim() || undefined : undefined;
 }
 
 /** Returns the original RFC 5322 header block without the message body. */

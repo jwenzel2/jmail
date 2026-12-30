@@ -161,8 +161,9 @@ async function relatedFolders(sid: string, email: string, folder: string): Promi
   return related;
 }
 
-const RELATED_FRESH_MS = 15_000;
-/** How long a listing waits for related folders that were never read before. */
+/** Spares related folders a second check when several requests come at once. */
+const RELATED_FRESH_MS = 2_000;
+/** How long a listing waits for related folders before showing what is known. */
 const RELATED_WAIT_MS = 1_500;
 const syncing = new Map<string, Promise<void>>();
 
@@ -188,21 +189,20 @@ function syncInBackground(sid: string, email: string, folder: string): Promise<v
 }
 
 /**
- * Refreshes related folders without holding up a listing: known ones update in
- * the background, and new ones get a moment to be read first.
+ * Refreshes related folders for a listing. This normally takes milliseconds; a
+ * large folder's first read continues in the background after a short wait.
  */
 async function refreshRelated(sid: string, email: string, related: string[]): Promise<void> {
-  const unread: Promise<void>[] = [];
+  const running: Promise<void>[] = [];
   for (const folder of related) {
     const index = readIndex(sid, email, folder);
     if (index && Date.now() - index.syncedAt < RELATED_FRESH_MS) continue;
-    const running = syncInBackground(sid, email, folder);
-    if (!index) unread.push(running);
+    running.push(syncInBackground(sid, email, folder));
   }
-  if (unread.length === 0) return;
+  if (running.length === 0) return;
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
-    Promise.all(unread),
+    Promise.all(running),
     new Promise<void>((resolve) => {
       timer = setTimeout(resolve, RELATED_WAIT_MS);
     }),
