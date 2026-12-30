@@ -197,7 +197,7 @@ export async function sendMessage(
 
   invalidateFolderCache(sid, user.email);
   // So the conversation shows the new message right away.
-  expireConversationFolders(sid, user.email);
+  expireConversationFolders(user.email);
   return { messageId: info.messageId };
 }
 

@@ -16,6 +16,8 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
     const { getPrefs, updatePrefs } = await import('./prefs.js');
     const { countSounds, createSound, deleteSound, getSoundData, listSounds } =
       await import('./sounds.js');
+    const { loadThreadIndex, pruneThreadIndexes, saveThreadIndex } =
+      await import('./threadIndexes.js');
     const sub = randomUUID();
     const email = sub + '@example.org';
     try {
@@ -81,6 +83,28 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
       expect(await getSoundData(randomUUID(), sound.id)).toBeNull();
       expect(await deleteSound(user.id, sound.id)).toBe(true);
       expect(await countSounds(user.id)).toBe(0);
+
+      // Conversation indexes: round trip, replacement, encryption, ownership.
+      const message = {
+        uid: 7,
+        id: '<a@b>',
+        refs: ['<c@d>'],
+        time: 1_700_000_000_000,
+        from: { name: 'Zoë ✓', address: 'zoe@example.org' },
+        subject: 'Grüße 👋',
+        recipients: [email],
+      };
+      const index = { uidValidity: '12345678901', messages: [message] };
+      expect(await loadThreadIndex(email, 'INBOX')).toBeNull();
+      await saveThreadIndex(email, 'INBOX', { ...index, messages: [] });
+      await saveThreadIndex(email, 'INBOX', index);
+      await pruneThreadIndexes();
+      expect(await loadThreadIndex(email.toUpperCase(), 'INBOX')).toEqual(index);
+      expect(await loadThreadIndex(email, 'Sent')).toBeNull();
+      expect(await loadThreadIndex('other-' + email, 'INBOX')).toBeNull();
+      await pool.query('update users set email = $1 where id = $2', ['new-' + email, user.id]);
+      expect(await loadThreadIndex('new-' + email, 'INBOX')).toBeNull();
+      await pool.query('update users set email = $1 where id = $2', [email, user.id]);
 
       // Reminders: due window, snooze, re-arm on move, dismiss.
       const now = new Date();

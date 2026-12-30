@@ -499,6 +499,11 @@ Releases that add user settings, notification sounds and calendar reminders crea
 from the browser to the server the first time they open jmail after the upgrade. Uploaded sounds
 are stored in the database, at most 10 per user and 512 KB each.
 
+Conversations add the `mail_thread_indexes` table (migration `1700000007000`). It holds what grouping
+needs from each message (subject, date, ids and addresses, no bodies), encrypted with
+`TOKEN_ENCRYPTION_KEY`, so that new sessions and restarts don't read whole folders again. The table can
+be emptied at any time while the API is stopped: jmail rebuilds it from the mailbox.
+
 ### Upgrading a host installed on Node.js 22 and pnpm 9
 
 Current releases require Node.js 24 and pnpm 12. The lockfile is written by pnpm 12, so
