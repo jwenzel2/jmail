@@ -10,6 +10,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAuth } from '../plugins/guards.js';
+import { attachmentHeaders } from '../mail/attachmentHeaders.js';
 import { listFolders } from '../mail/folders.js';
 import {
   getConversation,
@@ -245,14 +246,7 @@ export async function mailRoutes(app: FastifyInstance): Promise<void> {
       partId,
       async (meta, content) => {
         reply.hijack();
-        const headers: Record<string, string> = {
-          'content-type': meta.contentType,
-        };
-        if (meta.filename) {
-          headers['content-disposition'] =
-            `attachment; filename="${meta.filename.replace(/"/g, '')}"`;
-        }
-        reply.raw.writeHead(200, headers);
+        reply.raw.writeHead(200, attachmentHeaders(meta));
         await pipeline(content, reply.raw);
       },
     );

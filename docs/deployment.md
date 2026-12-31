@@ -298,6 +298,18 @@ server {
     root /opt/jmail/apps/web/dist;
     index index.html;
 
+    # The built page carries its own script policy; these add what a page
+    # cannot declare for itself. Do not repeat add_header inside a location:
+    # that would drop the ones set here.
+    add_header Content-Security-Policy "frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # The spelling dictionaries are plain text and shrink to about a third.
+    gzip on;
+    gzip_types text/css text/javascript application/javascript application/json application/octet-stream;
+
     # Email attachments are sent through the JSON compose API. Keep this at
     # least as high as the API body limit, including base64 overhead.
     client_max_body_size 50m;
