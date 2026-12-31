@@ -21,11 +21,12 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
-import { IconAt, IconBell, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
+import { IconAt, IconBell, IconLock, IconMail, IconPalette, IconPencil } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { SignatureEditor } from '../components/compose/SignatureEditor';
 import { AliasSettings } from '../components/settings/AliasSettings';
 import { NotificationSettings } from '../components/settings/NotificationSettings';
+import { PgpSettings } from '../components/settings/PgpSettings';
 import { useMyAliases } from '../hooks/useAliases';
 import { usePrefs, usePrefsLoaded, useUpdatePrefs } from '../hooks/usePrefs';
 import { formatDate, formatTime } from '../utils/format';
@@ -388,6 +389,9 @@ export function SettingsPage() {
             <Tabs.Tab value="compose" leftSection={<IconPencil size={16} />}>
               Compose
             </Tabs.Tab>
+            <Tabs.Tab value="encryption" leftSection={<IconLock size={16} />}>
+              Encryption
+            </Tabs.Tab>
             <Tabs.Tab value="notifications" leftSection={<IconBell size={16} />}>
               Notifications
             </Tabs.Tab>
@@ -407,6 +411,9 @@ export function SettingsPage() {
               </Tabs.Panel>
               <Tabs.Panel value="compose">
                 <ComposeSettings prefs={prefs} update={update} />
+              </Tabs.Panel>
+              <Tabs.Panel value="encryption">
+                <PgpSettings prefs={prefs} update={update} />
               </Tabs.Panel>
               <Tabs.Panel value="notifications">
                 <NotificationSettings prefs={prefs} update={update} />

@@ -36,12 +36,15 @@ import { attachmentUrl, messageSourceUrl, messageWindowUrl } from '../api/mail';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { usePrefs } from '../hooks/usePrefs';
 import { formatAddressFull, formatBytes } from '../utils/format';
+import { downloadAttachment } from '../utils/download';
 import { hasRemoteContent } from '../utils/remoteContent';
 import { openMessagePopup } from '../utils/windows';
 import { MessageFrame } from './MessageFrame';
+import { EncryptedPlaceholder, PgpBanner } from './pgp/PgpBanner';
+import { usePgpMessage } from './pgp/usePgpMessage';
 
 export function MessageView({
-  message,
+  message: received,
   isJunk,
   onReply,
   onReplyAll,
@@ -71,7 +74,12 @@ export function MessageView({
   onCollapse?: () => void;
 }) {
   const formatDate = useDateFormat();
-  const alwaysLoadImages = usePrefs().reading.remoteImages === 'always';
+  const pgp = usePgpMessage(received, isJunk);
+  // From here on, a decrypted or verified message stands in for the received one.
+  const message = pgp.view;
+  // Loading images from a decrypted message can reveal its content to whoever
+  // tampered with it, so those always wait for a click.
+  const alwaysLoadImages = usePrefs().reading.remoteImages === 'always' && pgp.kind !== 'encrypted';
   const [showImages, setShowImages] = useState(alwaysLoadImages);
   const [showHeaders, setShowHeaders] = useState(false);
   // "Load images" applies to one message only. Callers key this component by
@@ -81,6 +89,8 @@ export function MessageView({
   }, [message.folder, message.uid, alwaysLoadImages]);
   const hasRemote = useMemo(() => hasRemoteContent(message.html), [message.html]);
   const visibleAttachments = message.attachments.filter((a) => !a.inline || a.filename);
+  const openedAttachments = message.opened?.attachments ?? [];
+  const waiting = pgp.kind === 'encrypted' && !message.opened;
 
   const sender = (
     <Group gap="xs" mt={embedded ? 0 : 6}>
@@ -116,6 +126,8 @@ export function MessageView({
               <Button
                 size="xs"
                 leftSection={<IconPencil size={14} />}
+                // Editing it before decrypting would replace it with an empty draft.
+                disabled={waiting}
                 onClick={() => onEditDraft(message)}
               >
                 Edit draft
@@ -205,6 +217,8 @@ export function MessageView({
 
       <Divider />
 
+      <PgpBanner message={received} pgp={pgp} />
+
       {isJunk && message.html ? (
         <Text size="xs" c="dimmed" px="md" py={6}>
           This message is in Junk, so its links are turned off.
@@ -228,7 +242,9 @@ export function MessageView({
       ) : null}
 
       <Box style={embedded ? undefined : { flex: 1, minHeight: 0 }}>
-        {message.html ? (
+        {waiting ? (
+          <EncryptedPlaceholder pgp={pgp} />
+        ) : message.html ? (
           <MessageFrame html={message.html} allowImages={showImages} fitContent={embedded} />
         ) : (
           <Box component="pre" p="md" style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
@@ -237,7 +253,7 @@ export function MessageView({
         )}
       </Box>
 
-      {visibleAttachments.length > 0 ? (
+      {visibleAttachments.length + openedAttachments.length > 0 ? (
         <>
           <Divider />
           <Group p="sm" gap="sm">
@@ -251,6 +267,23 @@ export function MessageView({
                 <Group gap={4} wrap="nowrap">
                   <IconPaperclip size={14} />
                   {a.filename ?? 'attachment'}
+                  <Text span c="dimmed" size="xs">
+                    ({formatBytes(a.size)})
+                  </Text>
+                </Group>
+              </Anchor>
+            ))}
+            {openedAttachments.map((a, i) => (
+              <Anchor
+                key={i}
+                component="button"
+                type="button"
+                size="sm"
+                onClick={() => downloadAttachment(a)}
+              >
+                <Group gap={4} wrap="nowrap">
+                  <IconPaperclip size={14} />
+                  {a.filename}
                   <Text span c="dimmed" size="xs">
                     ({formatBytes(a.size)})
                   </Text>

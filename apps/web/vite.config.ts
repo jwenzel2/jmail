@@ -47,6 +47,12 @@ export default defineConfig({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            // OpenPGP and what only it needs load on first use (pgp/load.ts).
+            {
+              name: 'pgp',
+              test: /node_modules[\\/](openpgp|postal-mime|dompurify)[\\/]/,
+              priority: 5,
+            },
             // Charts are only used on the admin spam page; keep them (and
             // recharts' d3 dependencies) out of the chunks every user loads.
             // use-sync-external-store is not listed: the compose editor

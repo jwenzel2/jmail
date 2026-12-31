@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { messageListSortSchema } from './mail.js';
+import { pgpPrefsSchema } from './pgp.js';
 
 /**
  * Per-user preferences, stored server-side as one JSON document in
@@ -115,6 +116,7 @@ export const userPrefsSchema = z.object({
   mailbox: mailboxPrefsSchema.prefault({}),
   compose: composePrefsSchema.prefault({}),
   notifications: notificationPrefsSchema.prefault({}),
+  pgp: pgpPrefsSchema.prefault({}),
 });
 export type UserPrefs = z.infer<typeof userPrefsSchema>;
 

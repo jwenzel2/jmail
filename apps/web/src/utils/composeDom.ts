@@ -1,9 +1,11 @@
 import type { MessageDetail, UserPrefs } from '@jmail/shared';
+import type { ReadMessage } from '../pgp/types';
 import { attachmentUrl } from '../api/mail';
 import {
   copyableAttachments,
   EMPTY_DRAFT,
   QUOTE_CLASS,
+  securityFor,
   type ComposeDraft,
   type QuotedOriginal,
 } from './compose';
@@ -89,8 +91,8 @@ function draftFormat(m: MessageDetail): 'html' | 'text' {
  * Turns a message from the Drafts folder back into an editable draft, splitting
  * our quote wrapper off so it is shown, and sent, unchanged.
  */
-export function draftFromMessage(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
-  const format = draftFormat(m);
+export function draftFromMessage(m: ReadMessage, prefs: UserPrefs): ComposeDraft {
+  const format = m.opened ? (m.html ? 'html' : 'text') : draftFormat(m);
   let bodyHtml = m.html ?? '';
   let quote: QuotedOriginal | null = null;
   let replyPosition: 'above' | 'below' = prefs.compose.replyPosition;
@@ -125,6 +127,8 @@ export function draftFromMessage(m: MessageDetail, prefs: UserPrefs): ComposeDra
     references: m.references ?? null,
     draftUid: m.uid,
     sourceAttachments: parts.length ? { folder: m.folder, uid: m.uid, parts } : null,
+    localAttachments: m.opened?.attachments ?? [],
+    security: securityFor(m, prefs),
   };
 }
 

@@ -11,6 +11,7 @@ import { expireConversationFolders } from './conversations.js';
 import { getFolderByRole } from './folders.js';
 import { invalidateFolderCache } from './messages.js';
 import { openMailbox, withImap } from './imapPool.js';
+import { pgpMessage } from './pgpMime.js';
 
 function buildRaw(options: Mail.Options): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -19,6 +20,16 @@ function buildRaw(options: Mail.Options): Promise<Buffer> {
       else resolve(message);
     });
   });
+}
+
+/** The raw message; a body the client signed or encrypted is used as is. */
+async function buildMessage(
+  options: Mail.Options,
+  { pgp }: Pick<SendMessage | SaveDraft, 'pgp'>,
+): Promise<Buffer> {
+  if (!pgp) return buildRaw(options);
+  const headers = await buildRaw({ ...options, text: ' ', html: undefined, attachments: [] });
+  return pgpMessage(headers, pgp);
 }
 
 function domainOf(email: string): string {
@@ -144,7 +155,7 @@ export async function sendMessage(
   const token = await getValidAccessToken(sid);
   if (!token) throw new Error('no_access_token');
 
-  const raw = await buildRaw(await composeOptions(sid, user, msg));
+  const raw = await buildMessage(await composeOptions(sid, user, msg), msg);
 
   const transporter = nodemailer.createTransport({
     host: config.SMTP_HOST,
@@ -224,8 +235,9 @@ export async function saveDraft(
   const options = await composeOptions(sid, user, draft);
   // Lets the client reopen a plain-text draft as plain text. Drafts only: the
   // header never goes out with a sent message.
-  options.headers = { 'X-Jmail-Draft-Format': draft.html ? 'html' : 'text' };
-  const raw = await buildRaw(options);
+  // An encrypted draft tells once it is decrypted.
+  if (!draft.pgp) options.headers = { 'X-Jmail-Draft-Format': draft.html ? 'html' : 'text' };
+  const raw = await buildMessage(options, draft);
   const messageId = options.messageId as string;
 
   const uid = await withImap(sid, user.email, async (client) => {

@@ -18,6 +18,7 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
       await import('./sounds.js');
     const { loadThreadIndex, pruneThreadIndexes, saveThreadIndex } =
       await import('./threadIndexes.js');
+    const { deletePgpKey, listPgpKeys, savePgpKey } = await import('./pgpKeys.js');
     const sub = randomUUID();
     const email = sub + '@example.org';
     try {
@@ -30,6 +31,20 @@ it.skipIf(process.env.JMAIL_DB_TEST !== '1')(
         consumeMobileAuthCode(code),
       ]);
       expect(consumed.filter(Boolean)).toEqual([{ userId: user.id, sid }]);
+
+      const fingerprint = 'ab'.repeat(20);
+      await savePgpKey(user.id, fingerprint, {
+        publicKey: 'public',
+        privateKey: 'private',
+        source: 'generated',
+      });
+      // Updating the public part must never lose the private key.
+      expect(
+        await savePgpKey(user.id, fingerprint, { publicKey: 'newer', verified: true }),
+      ).toMatchObject({ publicKey: 'newer', privateKey: 'private', verified: true });
+      expect(await listPgpKeys(user.id)).toHaveLength(1);
+      expect(await deletePgpKey(user.id, fingerprint)).toBe(true);
+      expect(await listPgpKeys(user.id)).toEqual([]);
 
       const contact = await createContact(user.id, {
         email,

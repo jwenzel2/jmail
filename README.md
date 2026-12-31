@@ -11,6 +11,9 @@ servers — it connects to the ones you already operate.
   Sent. Can be turned off per user.
 - ✍️ **Formatted compose** with fonts, tables, images, find and replace, and a built-in English
   spell checker with a personal dictionary. Spelling is checked in the browser, never sent out.
+- **OpenPGP** signing and encryption (PGP/MIME), by default or per message. Keys are created and used
+  in the browser; the server only stores the private key encrypted with its password. Subjects and
+  recipients are not encrypted. Keyservers are configurable and queried by the browser on request.
 - 🔐 Single sign-on via an external **OIDC provider** (Keycloak recommended) supporting **passkeys +
   OAuth**. The _same_ OAuth token authenticates to Dovecot via **XOAUTH2** — no separate mail password.
 - 🛡️ **Rspamd** integration: "Report spam" / "Not spam" moves mail to Junk / Inbox and submits it

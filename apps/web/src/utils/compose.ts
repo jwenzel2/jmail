@@ -1,4 +1,12 @@
-import type { AttachmentMeta, MailAddress, MessageDetail, UserPrefs } from '@jmail/shared';
+import type {
+  AttachmentMeta,
+  MailAddress,
+  MessageDetail,
+  SendAttachment,
+  UserPrefs,
+} from '@jmail/shared';
+import { defaultSecurity } from '../pgp/keyring';
+import type { ReadMessage, Security } from '../pgp/types';
 import { formatAddressFull, formatFullDate, type DateDisplayPrefs } from './format';
 
 type ComposePrefs = UserPrefs['compose'];
@@ -41,6 +49,10 @@ export interface ComposeDraft {
   /** UID in the Drafts folder when editing a saved draft. */
   draftUid: number | null;
   sourceAttachments: SourceAttachments | null;
+  /** Attachments already at hand, from a decrypted message. */
+  localAttachments: SendAttachment[];
+  /** Whether to sign and encrypt; null follows the user's default. */
+  security: Security | null;
 }
 
 export const EMPTY_DRAFT: ComposeDraft = {
@@ -59,6 +71,8 @@ export const EMPTY_DRAFT: ComposeDraft = {
   references: null,
   draftUid: null,
   sourceAttachments: null,
+  localAttachments: [],
+  security: null,
 };
 
 /** Class on the element that wraps the quoted original, so a saved draft can be split again. */
@@ -203,8 +217,14 @@ export function copyableAttachments(m: MessageDetail): AttachmentMeta[] {
   return m.attachments.filter((a) => !(a.inline && a.contentId));
 }
 
+/** Answers to an encrypted message are encrypted too: they quote it. */
+export function securityFor(m: ReadMessage, prefs: UserPrefs): Security | null {
+  if (!m.opened?.encrypted && m.pgp !== 'encrypted') return null;
+  return { ...defaultSecurity(prefs.pgp.defaultMode), encrypt: true };
+}
+
 export function replyDraft(
-  m: MessageDetail,
+  m: ReadMessage,
   prefs: UserPrefs,
   self: string,
   all: boolean,
@@ -219,10 +239,11 @@ export function replyDraft(
     quote: replyQuote(m, prefs.appearance),
     inReplyToUid: m.uid,
     inReplyToFolder: m.folder,
+    security: securityFor(m, prefs),
   };
 }
 
-export function forwardDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
+export function forwardDraft(m: ReadMessage, prefs: UserPrefs): ComposeDraft {
   const parts = copyableAttachments(m);
   return {
     ...EMPTY_DRAFT,
@@ -233,6 +254,8 @@ export function forwardDraft(m: MessageDetail, prefs: UserPrefs): ComposeDraft {
     ...startingBody(prefs.compose, prefs.compose.signatureOnReply),
     quote: forwardQuote(m, prefs.appearance),
     sourceAttachments: parts.length ? { folder: m.folder, uid: m.uid, parts } : null,
+    localAttachments: m.opened?.attachments ?? [],
+    security: securityFor(m, prefs),
   };
 }
 

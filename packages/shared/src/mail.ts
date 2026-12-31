@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pgpBodySchema } from './pgp.js';
 
 /** Well-known mailbox roles (RFC 6154 special-use), resolved per account. */
 export const folderRoleSchema = z.enum([
@@ -150,6 +151,8 @@ export const messageDetailSchema = z.object({
   /** In-Reply-To / References headers, so a resumed draft stays in its thread. */
   inReplyTo: z.string().nullable().optional(),
   references: z.string().nullable().optional(),
+  /** Set for PGP/MIME messages, which the client decrypts or verifies from the source. */
+  pgp: z.enum(['signed', 'encrypted']).nullable().optional(),
 });
 export type MessageDetail = z.infer<typeof messageDetailSchema>;
 
@@ -166,6 +169,8 @@ export const sendAttachmentSchema = z.object({
 export type SendAttachment = z.infer<typeof sendAttachmentSchema>;
 
 const composeFields = {
+  /** Body signed or encrypted by the client; `text`, `html` and `attachments` are then unused. */
+  pgp: pgpBodySchema.nullable().default(null),
   subject: z.string().default(''),
   /** Plain-text body. With `html` set and this empty, the server derives it from the HTML. */
   text: z.string().default(''),

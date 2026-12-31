@@ -6,6 +6,7 @@ export * from './calendar.js';
 export * from './contacts.js';
 export * from './mail.js';
 export * from './mobile.js';
+export * from './pgp.js';
 export * from './spam.js';
 export * from './prefs.js';
 export * from './sounds.js';

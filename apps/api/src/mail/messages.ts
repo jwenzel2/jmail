@@ -51,6 +51,17 @@ function collectAttachments(
   return out;
 }
 
+/** Whether the message as a whole is PGP/MIME signed or encrypted (RFC 3156). */
+export function pgpType(node: MessageStructureObject | undefined): 'signed' | 'encrypted' | null {
+  const type = node?.type?.toLowerCase();
+  const protocol = node?.parameters?.protocol?.toLowerCase();
+  if (type === 'multipart/encrypted' && protocol === 'application/pgp-encrypted') {
+    return 'encrypted';
+  }
+  if (type === 'multipart/signed' && protocol === 'application/pgp-signature') return 'signed';
+  return null;
+}
+
 function hasAttachments(node: MessageStructureObject | undefined): boolean {
   return collectAttachments(node).some((a) => !a.inline);
 }
@@ -780,6 +791,7 @@ export async function getMessage(
         references: Array.isArray(parsed.references)
           ? parsed.references.join(' ')
           : (parsed.references ?? null),
+        pgp: pgpType(msg.bodyStructure),
       } satisfies MessageDetail;
     } finally {
       lock.release();

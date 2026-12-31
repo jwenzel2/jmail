@@ -2,6 +2,7 @@ import type { CurrentUser, SessionInfo } from '@jmail/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { apiGet, apiSend, AUTH_INVALIDATED_EVENT } from '../api/client';
+import { forgetAll } from '../pgp/unlocked';
 
 export interface SessionState {
   user: CurrentUser | null;
@@ -18,6 +19,7 @@ export function useSession(): SessionState {
   });
   useEffect(() => {
     const invalidateAuth = () => {
+      forgetAll();
       // Mail query keys do not contain the session id. Remove all user-scoped
       // data so a subsequent login cannot render the previous session's inbox.
       qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'branding' });
@@ -37,6 +39,7 @@ export function useLogout(): () => void {
     // The UI must always become signed out even if the request loses its
     // connection after the server has already cleared the session.
     onSettled: () => {
+      forgetAll();
       qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'branding' });
       qc.setQueryData<SessionInfo>(['me'], { user: null });
     },

@@ -2,6 +2,7 @@ import {
   MAX_SEND_ATTACHMENTS,
   MAX_SEND_ATTACHMENTS_BYTES,
   MAX_SEND_ATTACHMENT_BYTES,
+  type PgpBody,
   type SaveDraft,
   type SendAttachment,
 } from '@jmail/shared';
@@ -28,6 +29,7 @@ import {
   IconArrowsDiagonal,
   IconArrowsDiagonalMinimize2,
   IconDotsVertical,
+  IconKey,
   IconMinus,
   IconPaperclip,
   IconTextSize,
@@ -40,8 +42,13 @@ import * as mailApi from '../../api/mail';
 import { ApiError } from '../../api/client';
 import { useContacts } from '../../hooks/useContacts';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useKeyring } from '../../hooks/useKeyring';
 import { useSendMessage } from '../../hooks/useMail';
-import { usePrefs } from '../../hooks/usePrefs';
+import { usePrefs, usePrefsLoaded } from '../../hooks/usePrefs';
+import { defaultSecurity, keyFor, primaryKey } from '../../pgp/keyring';
+import { loadPgp } from '../../pgp/load';
+import type { EntityContent } from '../../pgp/mime';
+import type { Security } from '../../pgp/types';
 import {
   assembleHtml,
   assembleText,
@@ -60,6 +67,8 @@ import {
   readFileBase64,
 } from '../../utils/composeDom';
 import { formatBytes } from '../../utils/format';
+import { EncryptionNotice, SecurityToggles } from '../pgp/ComposeSecurity';
+import { unlockPrivateKey } from '../pgp/unlock';
 import { ComposeEditor, useComposeEditor } from './ComposeEditor';
 import { QuotePreview } from './QuotePreview';
 import './compose.css';
@@ -79,6 +88,8 @@ interface FormState {
   quote: QuotedOriginal | null;
   replyPosition: 'above' | 'below';
   attachments: ComposeAttachment[];
+  /** Chosen for this message; null follows the user's default. */
+  security: Security | null;
 }
 
 /**
@@ -96,6 +107,8 @@ interface Session {
   /** True once sending has started (no more autosaves). */
   sending: boolean;
   discarded: boolean;
+  /** The signed or encrypted body, made when Send was pressed. */
+  pgp: PgpBody | null;
 }
 
 type WindowMode = 'normal' | 'minimized' | 'maximized';
@@ -118,7 +131,8 @@ function formFromDraft(d: ComposeDraft): FormState {
     bodyText: d.bodyText,
     quote: d.quote,
     replyPosition: d.replyPosition,
-    attachments: [],
+    attachments: d.localAttachments.map((a) => ({ ...a, id: crypto.randomUUID() })),
+    security: d.security,
   };
 }
 
@@ -131,6 +145,7 @@ function newSession(draft: ComposeDraft): Session {
     draftUid: draft.draftUid,
     sending: false,
     discarded: false,
+    pgp: null,
   };
 }
 
@@ -143,8 +158,21 @@ function cleanRecipients(values: string[]): string[] {
   return out;
 }
 
-/** The payload for saving or sending the session's message. */
-function payloadOf(session: Session): SaveDraft {
+/** What gets signed or encrypted: the whole body, with both text versions. */
+function pgpContent(f: FormState): EntityContent {
+  const html = f.format === 'html' ? assembleHtml(f) : null;
+  return {
+    html,
+    text: html === null ? assembleText(f) : htmlToText(html),
+    attachments: f.attachments,
+  };
+}
+
+/**
+ * The payload for saving or sending the session's message. With `pgp`, nothing
+ * of the readable content is included.
+ */
+function payloadOf(session: Session, pgp: PgpBody | null = null): SaveDraft {
   const f = session.form;
   const d = session.draft;
   return {
@@ -152,10 +180,11 @@ function payloadOf(session: Session): SaveDraft {
     cc: f.cc,
     bcc: f.bcc,
     subject: f.subject,
-    html: f.format === 'html' ? assembleHtml(f) : null,
+    pgp,
+    html: !pgp && f.format === 'html' ? assembleHtml(f) : null,
     // In HTML mode the server derives the plain-text part from the HTML.
-    text: f.format === 'text' ? assembleText(f) : '',
-    attachments: f.attachments.map(({ id: _id, ...attachment }) => attachment),
+    text: !pgp && f.format === 'text' ? assembleText(f) : '',
+    attachments: pgp ? [] : f.attachments.map(({ id: _id, ...attachment }) => attachment),
     inReplyToUid: d.inReplyToUid,
     inReplyToFolder: d.inReplyToFolder,
     inReplyToMessageId: d.inReplyToMessageId,
@@ -211,6 +240,8 @@ export function ComposeWindow({
   const qc = useQueryClient();
   const send = useSendMessage();
   const contacts = useContacts();
+  const keyring = useKeyring();
+  const prefsLoaded = usePrefsLoaded();
 
   const sessionRef = useRef<Session>(newSession(draft));
   const [form, setFormState] = useState<FormState>(sessionRef.current.form);
@@ -218,6 +249,7 @@ export function ComposeWindow({
   const [saveStatus, setSaveStatus] = useState<SaveStatus>({ kind: 'idle' });
   const [loadingAttachments, setLoadingAttachments] = useState(false);
   const [isAttaching, setIsAttaching] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -248,6 +280,33 @@ export function ComposeWindow({
     setFormState(session.form);
   }, []);
 
+  // ---- Signing and encryption -------------------------------------------------
+
+  /** What applies to a message, and the user's own key for it. */
+  const securityPlan = (f: FormState) => {
+    const keys = keyring.data ?? [];
+    const hasOwnKey = keys.some((info) => info.own);
+    // Until these are loaded, a message could go out without the protection
+    // the user has set as their default.
+    const ready = prefsLoaded && keyring.isSuccess;
+    const off = { sign: false, encrypt: false };
+    const byDefault = ready && !hasOwnKey ? off : defaultSecurity(prefs.pgp.defaultMode);
+    return {
+      ready,
+      hasOwnKey,
+      security: f.security ?? byDefault,
+      ownKey: primaryKey(keys, prefs.pgp),
+    };
+  };
+  // For callbacks that outlive a render.
+  const securityPlanRef = useRef(securityPlan);
+  securityPlanRef.current = securityPlan;
+
+  const plan = securityPlan(form);
+  const missingKeys = plan.security.encrypt
+    ? [...form.to, ...form.cc, ...form.bcc].filter((a) => !keyFor(a, keyring.data ?? []))
+    : [];
+
   // ---- Drafts -------------------------------------------------------------
 
   const saveNow = useCallback((session: Session = sessionRef.current): Promise<void> => {
@@ -258,7 +317,20 @@ export function ComposeWindow({
       const current = () => session === sessionRef.current;
       if (current()) setSaveStatus({ kind: 'saving' });
       try {
-        const res = await mailApi.saveDraft(payloadOf(session));
+        const { ready, security, ownKey } = securityPlanRef.current(session.form);
+        let pgp: PgpBody | null = null;
+        if (security.encrypt || !ready) {
+          // Never store a readable copy of a message that will be encrypted.
+          if (!ready || !ownKey) throw new Error('No key to encrypt the draft with');
+          pgp = await (
+            await loadPgp()
+          ).protectBody(
+            pgpContent(session.form),
+            { sign: false, encrypt: true },
+            { signingKey: null, recipients: [ownKey] },
+          );
+        }
+        const res = await mailApi.saveDraft(payloadOf(session, pgp));
         session.draftUid = res.uid;
         session.savedRev = rev;
         if (current()) setSaveStatus({ kind: 'saved', at: new Date() });
@@ -288,7 +360,7 @@ export function ComposeWindow({
     cancelAutosave();
     autosaveTimer.current = setTimeout(() => void saveNow(session), AUTOSAVE_DELAY_MS);
     return cancelAutosave;
-  }, [form, saveNow]);
+  }, [form, saveNow, plan.ready]);
 
   const refreshLists = () => {
     void qc.invalidateQueries({ queryKey: ['messages'] });
@@ -315,7 +387,7 @@ export function ComposeWindow({
         pendingSend.current = null;
       }
       notifications.hide(SEND_NOTIFICATION_ID);
-      const body = payloadOf(session);
+      const body = payloadOf(session, session.pgp);
       send.mutate(body, {
         onSuccess: () => {
           notifications.show({ color: 'green', message: 'Message sent.' });
@@ -325,6 +397,7 @@ export function ComposeWindow({
           // Put the message back in front of the user, unless they've moved on.
           if (session === sessionRef.current && !openedRef.current) {
             session.sending = false;
+            session.pgp = null;
             onReopen();
             notifications.show({ color: 'red', title: 'Not sent', message });
           } else {
@@ -347,6 +420,7 @@ export function ComposeWindow({
     pendingSend.current = null;
     notifications.hide(SEND_NOTIFICATION_ID);
     pending.session.sending = false;
+    pending.session.pgp = null;
     onReopen();
     // Sending stopped the autosave; keep the draft up to date again.
     autosaveTimer.current = setTimeout(() => void saveNow(pending.session), AUTOSAVE_DELAY_MS);
@@ -473,6 +547,16 @@ export function ComposeWindow({
   };
   addFilesRef.current = (files) => void addFiles(files);
 
+  const attachPublicKey = () => {
+    const { ownKey } = securityPlan(form);
+    if (!ownKey) {
+      notifications.show({ message: 'Create or import a key in Settings → Encryption first.' });
+      return;
+    }
+    const name = `OpenPGP_0x${ownKey.fingerprint.slice(-16).toUpperCase()}.asc`;
+    void addFiles([new File([ownKey.record.publicKey], name, { type: 'application/pgp-keys' })]);
+  };
+
   // ---- Actions ------------------------------------------------------------------
 
   const close = () => {
@@ -512,9 +596,55 @@ export function ComposeWindow({
     }
   };
 
+  /** Signs and encrypts the message as chosen; false if it can't be sent like this. */
+  const protect = async (session: Session): Promise<boolean> => {
+    session.pgp = null;
+    const f = session.form;
+    const fail = (message: string) => {
+      notifications.show({ color: 'red', title: 'Not sent', message });
+      return false;
+    };
+    const { ready, security, ownKey } = securityPlanRef.current(f);
+    if (!ready) return fail('Your keys and settings are still loading. Try again in a moment.');
+    if (!security.sign && !security.encrypt) return true;
+    if (!ownKey) {
+      return fail(
+        'None of your keys can be used. Check them in Settings → Encryption, or turn off signing and encryption for this message.',
+      );
+    }
+    const keys = [...f.to, ...f.cc, ...f.bcc].map((a) => keyFor(a, keyring.data ?? []));
+    if (security.encrypt && keys.some((key) => !key)) {
+      return fail('Some recipients have no key. Find their keys, or turn off encryption.');
+    }
+    setPreparing(true);
+    try {
+      const signingKey = security.sign
+        ? await unlockPrivateKey(ownKey, prefs.pgp.rememberMinutes, 'This message will be signed.')
+        : null;
+      if (security.sign && !signingKey) return false;
+      // Encrypting to ourselves too keeps the copy in Sent readable.
+      const recipients = new Map(
+        [ownKey, ...keys.filter((key) => key !== null)].map((key) => [key.fingerprint, key]),
+      );
+      session.pgp = await (
+        await loadPgp()
+      ).protectBody(pgpContent(f), security, {
+        signingKey,
+        recipients: [...recipients.values()],
+        hideRecipients: f.bcc.length > 0,
+      });
+      return true;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return fail(`The message could not be signed or encrypted. ${reason}`);
+    } finally {
+      setPreparing(false);
+    }
+  };
+
   const submit = async () => {
     const session = sessionRef.current;
-    if (session.sending) return;
+    if (session.sending || preparing) return;
     const f = session.form;
     const all = [...f.to, ...f.cc, ...f.bcc];
     if (all.length === 0) {
@@ -554,6 +684,7 @@ export function ComposeWindow({
       if (!ok) return;
     }
 
+    if (!(await protect(session))) return;
     session.sending = true;
     cancelAutosave();
     onClose();
@@ -831,6 +962,13 @@ export function ComposeWindow({
             />
           </Stack>
 
+          {plan.security.encrypt ? (
+            <EncryptionNotice
+              missing={missingKeys}
+              onTurnOff={() => update({ security: { ...plan.security, encrypt: false } })}
+            />
+          ) : null}
+
           <Box px="sm" py="xs" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
             <Stack gap="sm">
               {quoteFirst ? quoteBlock : null}
@@ -921,7 +1059,7 @@ export function ComposeWindow({
               <Tooltip label="Send (Ctrl+Enter)">
                 <Button
                   onClick={() => void submit()}
-                  loading={send.isPending}
+                  loading={send.isPending || preparing}
                   disabled={isAttaching}
                 >
                   Send
@@ -948,6 +1086,11 @@ export function ComposeWindow({
                   />
                 </ActionIcon>
               </Tooltip>
+              <SecurityToggles
+                security={plan.security}
+                available={plan.hasOwnKey}
+                onChange={(security) => update({ security })}
+              />
               <Menu position="top-start" withinPortal zIndex={400}>
                 <Menu.Target>
                   <ActionIcon size="lg" variant="subtle" color="gray" aria-label="More options">
@@ -960,6 +1103,9 @@ export function ComposeWindow({
                     onClick={() => void switchFormat(form.format === 'html' ? 'text' : 'html')}
                   >
                     {form.format === 'html' ? 'Switch to plain text' : 'Switch to formatted text'}
+                  </Menu.Item>
+                  <Menu.Item leftSection={<IconKey size={16} />} onClick={attachPublicKey}>
+                    Attach my public key
                   </Menu.Item>
                   {!form.showBcc ? (
                     <Menu.Item onClick={() => update({ showBcc: true }, false)}>Add Bcc</Menu.Item>

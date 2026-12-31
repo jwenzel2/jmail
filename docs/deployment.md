@@ -516,6 +516,11 @@ needs from each message (subject, date, ids and addresses, no bodies), encrypted
 `TOKEN_ENCRYPTION_KEY`, so that new sessions and restarts don't read whole folders again. The table can
 be emptied at any time while the API is stopped: jmail rebuilds it from the mailbox.
 
+OpenPGP adds the `pgp_keys` table (migration `1700000008000`) with users' public keys and their
+password-protected private keys. Include it in database backups: without the private key, or without
+its password, which jmail never receives, encrypted mail can't be read again. Browsers contact the
+keyservers directly, so a `connect-src` policy added in front of jmail must allow them.
+
 ### Upgrading a host installed on Node.js 22 and pnpm 9
 
 Current releases require Node.js 24 and pnpm 12. The lockfile is written by pnpm 12, so
