@@ -6,6 +6,7 @@ import type {
   MessageListSort,
 } from '@jmail/shared';
 import { modals } from '@mantine/modals';
+import { notifications } from '@mantine/notifications';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as mailApi from '../api/mail';
@@ -19,6 +20,7 @@ import {
 } from '../utils/compose';
 import { rowFor, rowUids } from '../utils/conversations';
 import { draftFromMessage } from '../utils/composeDom';
+import { messageCount, type MessageDrag } from '../utils/messageDrag';
 import { openMessagePopup } from '../utils/windows';
 import { useFolders, useMessageAction, useMessages, useOpenMessage, useSearch } from './useMail';
 import { usePrefs, usePrefsLoaded } from './usePrefs';
@@ -203,11 +205,7 @@ export function useMailbox() {
     setSelectedUid(rest[rest.length - 1] ?? null);
   };
 
-  const removeMessages = (
-    from: string,
-    uids: number[],
-    act: 'delete' | 'markSpam' | 'notSpam',
-  ) => {
+  const removeMessages = (from: string, uids: number[], act: 'delete' | 'markSpam' | 'notSpam') => {
     const run = () => {
       action.mutate({ folder: from, uids, action: act });
       leaveMessages(from, uids);
@@ -281,6 +279,28 @@ export function useMailbox() {
   const bulkDelete = () => confirmDelete(selected.size, () => runBulk('delete'));
   const bulkMarkSpam = () => runBulk('markSpam');
   const bulkNotSpam = () => runBulk('notSpam');
+
+  // ── Dragging messages onto a folder ───────────────────────────────────────
+  const [drag, setDrag] = useState<MessageDrag | null>(null);
+  const startDrag = (uids: number[]) => setDrag({ folder, uids });
+  const endDrag = () => setDrag(null);
+  const dropMessages = (targetFolder: string) => {
+    setDrag(null);
+    // Null when the drag started in another window.
+    if (!drag || drag.folder === targetFolder) return;
+    const { folder: from, uids } = drag;
+    const name = (folders.data ?? []).find((f) => f.path === targetFolder)?.name ?? targetFolder;
+    action.mutateAsync({ folder: from, uids, action: 'move', targetFolder }).then(
+      () => notifications.show({ message: `Moved ${messageCount(uids.length)} to ${name}.` }),
+      () =>
+        notifications.show({
+          color: 'red',
+          message: `Could not move ${messageCount(uids.length)} to ${name}.`,
+        }),
+    );
+    leaveMessages(from, uids);
+    if (uids.some((uid) => selected.has(uid))) clearSelection();
+  };
 
   // Folders a bulk move can target: any selectable folder other than the
   // current one (you can't move messages into the folder they're already in).
@@ -363,6 +383,12 @@ export function useMailbox() {
     bulkDelete,
     bulkMarkSpam,
     bulkNotSpam,
+
+    // drag to a folder
+    drag,
+    startDrag,
+    endDrag,
+    dropMessages,
   };
 }
 

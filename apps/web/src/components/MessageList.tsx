@@ -40,6 +40,12 @@ import { useDateFormat } from '../hooks/useDateFormat';
 import { useSession } from '../hooks/useSession';
 import { formatParticipants, rowUids } from '../utils/conversations';
 import { formatAddressList } from '../utils/format';
+import {
+  draggedUids,
+  MESSAGE_DRAG_TYPE,
+  messageCount,
+  setDragLabel,
+} from '../utils/messageDrag';
 
 /** Quick actions surfaced on row hover. */
 export type RowAction = 'flag' | 'unflag' | 'markUnseen' | 'delete';
@@ -220,6 +226,10 @@ function Row({
   onClick,
   onDoubleClick,
   onAction,
+  dragUids,
+  dragging,
+  onDragStart,
+  onDragEnd,
 }: {
   msg: MessageSummary;
   selected: boolean;
@@ -228,6 +238,12 @@ function Row({
   onClick: () => void;
   onDoubleClick: () => void;
   onAction: (uid: number, action: RowAction) => void;
+  /** The messages dragging this row moves. */
+  dragUids: () => number[];
+  dragging: boolean;
+  /** Makes the row draggable. */
+  onDragStart?: (uids: number[]) => void;
+  onDragEnd?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const formatDate = useDateFormat();
@@ -248,10 +264,24 @@ function Row({
       onDoubleClick={onDoubleClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      draggable={!!onDragStart}
+      onDragStart={(e) => {
+        const uids = dragUids();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(MESSAGE_DRAG_TYPE, '');
+        setDragLabel(e.dataTransfer, `Move ${messageCount(uids.length)}`);
+        onDragStart?.(uids);
+      }}
+      onDragEnd={() => {
+        // No mouse events arrive during a drag, so the pointer has left by now.
+        setHovered(false);
+        onDragEnd?.();
+      }}
       px="xs"
       py={6}
       style={{
         cursor: 'pointer',
+        opacity: dragging ? 0.5 : undefined,
         borderBottom: '1px solid var(--mantine-color-default-border)',
         backgroundColor: selected
           ? 'var(--mantine-primary-color-light)'
@@ -385,6 +415,9 @@ export function MessageList({
   onBulkDelete,
   onBulkMarkSpam,
   onBulkNotSpam,
+  draggedUids: dragged,
+  onDragStart,
+  onDragEnd,
 }: {
   messages: MessageSummary[];
   total: number;
@@ -419,6 +452,11 @@ export function MessageList({
   onBulkDelete: () => void;
   onBulkMarkSpam: () => void;
   onBulkNotSpam: () => void;
+  /** Messages being dragged right now. */
+  draggedUids?: number[];
+  /** Lets rows be dragged, to drop them on a folder. */
+  onDragStart?: (uids: number[]) => void;
+  onDragEnd?: () => void;
 }) {
   const selectedCount = selectedUids.size;
   const isChecked = (m: MessageSummary) => rowUids(m).some((uid) => selectedUids.has(uid));
@@ -626,6 +664,10 @@ export function MessageList({
               onClick={() => onSelect(m.uid)}
               onDoubleClick={() => onOpen(m.uid)}
               onAction={onAction}
+              dragUids={() => draggedUids(m, selectedUids)}
+              dragging={!!dragged && rowUids(m).some((uid) => dragged.includes(uid))}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
             />
           ))
         )}

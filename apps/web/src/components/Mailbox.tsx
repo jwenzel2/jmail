@@ -132,6 +132,7 @@ export function Mailbox() {
               folders={mb.folders.data ?? []}
               selected={folder}
               onSelect={mb.selectFolder}
+              onDropMessages={mb.dropMessages}
             />
           )}
         </Box>
@@ -177,6 +178,9 @@ export function Mailbox() {
             onBulkDelete={mb.bulkDelete}
             onBulkMarkSpam={mb.bulkMarkSpam}
             onBulkNotSpam={mb.bulkNotSpam}
+            draggedUids={mb.drag?.uids}
+            onDragStart={mb.startDrag}
+            onDragEnd={mb.endDrag}
           />
         </Box>
 
