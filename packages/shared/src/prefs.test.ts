@@ -53,6 +53,12 @@ describe('user prefs', () => {
     expect(next.compose.signature).toBe('x');
   });
 
+  it('replaces the personal dictionary as a whole, so words can be removed', () => {
+    const stored = { compose: { dictionary: ['jmail', 'Dovecot'] } };
+    const next = mergePrefs(stored, { compose: { dictionary: ['Dovecot'] } });
+    expect(next.compose.dictionary).toEqual(['Dovecot']);
+  });
+
   it('allows clearing the default reminder with null', () => {
     const next = mergePrefs({}, { notifications: { defaultReminderMinutes: null } });
     expect(next.notifications.defaultReminderMinutes).toBeNull();

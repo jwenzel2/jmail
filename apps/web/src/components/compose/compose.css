@@ -56,3 +56,55 @@
 .jmail-compose-editor [data-resize-handle='bottom-left'] {
   cursor: nesw-resize;
 }
+
+/* Spelling and find marks. These are drawn over the text, never sent. */
+.jmail-misspelled {
+  text-decoration: underline wavy var(--mantine-color-red-6);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 2px;
+}
+.jmail-find {
+  background: var(--mantine-color-yellow-3);
+  color: var(--mantine-color-black);
+}
+.jmail-find-current {
+  background: var(--mantine-color-orange-4);
+}
+
+/* Highlights are light colors; keep the text on them readable in dark mode. */
+.jmail-compose-editor span[data-color] {
+  color: var(--mantine-color-black) !important;
+}
+
+/* Tables */
+.jmail-compose-editor .tableWrapper {
+  overflow-x: auto;
+}
+.jmail-compose-editor td,
+.jmail-compose-editor th {
+  position: relative;
+  min-width: 32px;
+}
+.jmail-compose-editor td > p,
+.jmail-compose-editor th > p {
+  margin: 0;
+}
+.jmail-compose-editor .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--mantine-primary-color-filled) 25%, transparent);
+  pointer-events: none;
+}
+.jmail-compose-editor .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  width: 4px;
+  background: var(--mantine-primary-color-filled);
+  pointer-events: none;
+}
+.jmail-compose-editor .resize-cursor {
+  cursor: col-resize;
+}

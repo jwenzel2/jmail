@@ -824,6 +824,7 @@ export function ComposeWindow({
               aria-label="Subject"
               placeholder="Subject"
               variant="unstyled"
+              spellCheck={prefs.compose.spellcheck !== 'off'}
               value={form.subject}
               onChange={(e) => update({ subject: e.currentTarget.value })}
               styles={{ input: { borderBottom: '1px solid var(--mantine-color-default-border)' } }}
@@ -850,6 +851,7 @@ export function ComposeWindow({
                   autosize
                   minRows={10}
                   variant="unstyled"
+                  spellCheck={prefs.compose.spellcheck !== 'off'}
                   value={form.bodyText}
                   onChange={(e) => update({ bodyText: e.currentTarget.value })}
                   styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}

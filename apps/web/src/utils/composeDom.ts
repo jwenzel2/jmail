@@ -10,22 +10,7 @@ import {
 
 // Browser-only compose helpers (they need the DOM, FileReader or fetch).
 
-const BLOCKS = new Set([
-  'P',
-  'DIV',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
-  'UL',
-  'OL',
-  'TABLE',
-  'TR',
-  'PRE',
-  'HR',
-]);
+const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE']);
 
 /** Readable plain text from HTML: paragraphs, line breaks, "* " lists and "> " quotes. */
 export function htmlToText(html: string): string {
@@ -42,6 +27,13 @@ export function htmlToText(html: string): string {
         return '\n';
       case 'IMG':
         return '';
+      case 'HR':
+        return '\n\n----------\n\n';
+      case 'PRE':
+        // The only element whose spaces and line breaks count.
+        return `\n\n${el.textContent ?? ''}\n\n`;
+      case 'TR':
+        return `\n${inner().trim()}`;
       case 'LI':
         return `\n* ${inner().trim()}`;
       case 'A': {
@@ -62,7 +54,7 @@ export function htmlToText(html: string): string {
       }
       case 'TD':
       case 'TH':
-        return `${inner().trim()} `;
+        return `${inner().trim()}  `;
       default:
         return BLOCKS.has(el.tagName) ? `\n\n${inner().trim()}\n\n` : inner();
     }
@@ -79,10 +71,10 @@ export function htmlToText(html: string): string {
   );
 }
 
-/** True when the HTML has no visible text and no images. */
+/** True when the HTML has nothing visible: no text, images, tables or lines. */
 export function isBlankHtml(html: string): boolean {
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  return !doc.body.textContent?.trim() && !doc.body.querySelector('img');
+  return !doc.body.textContent?.trim() && !doc.body.querySelector('img, table, hr');
 }
 
 /** Whether a saved draft was written in plain-text mode (header set by the server). */

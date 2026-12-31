@@ -1,5 +1,7 @@
 import {
   MAIL_PAGE_SIZE_OPTIONS,
+  MAX_DICTIONARY_WORD_LENGTH,
+  MAX_DICTIONARY_WORDS,
   type MessageListSort,
   type UserPrefs,
   type UserPrefsPatch,
@@ -12,6 +14,7 @@ import {
   Stack,
   Switch,
   Tabs,
+  TagsInput,
   Text,
   TextInput,
   Textarea,
@@ -314,6 +317,34 @@ function ComposeSettings({
             { value: '20', label: '20 seconds' },
             { value: '30', label: '30 seconds' },
           ]}
+        />
+      </Section>
+      <Section title="Spelling">
+        <Select
+          label="Check spelling"
+          description="The built-in dictionaries work in formatted messages. Subjects, plain text and other languages use your browser's checker."
+          allowDeselect={false}
+          value={c.spellcheck}
+          onChange={(v) =>
+            v && update({ compose: { spellcheck: v as UserPrefs['compose']['spellcheck'] } })
+          }
+          data={[
+            { value: 'auto', label: 'Automatic (match my browser)' },
+            { value: 'en-US', label: 'English (US)' },
+            { value: 'en-GB', label: 'English (UK)' },
+            { value: 'browser', label: "My browser's checker" },
+            { value: 'off', label: 'Off' },
+          ]}
+        />
+        <TagsInput
+          label="Personal dictionary"
+          description="Words that are never marked as misspelled. Right-click a marked word in a message to add it."
+          placeholder="Add a word"
+          maxLength={MAX_DICTIONARY_WORD_LENGTH}
+          maxTags={MAX_DICTIONARY_WORDS}
+          clearable
+          value={c.dictionary}
+          onChange={(dictionary) => update({ compose: { dictionary } })}
         />
       </Section>
       <Section title="Replying">

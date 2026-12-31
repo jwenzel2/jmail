@@ -70,6 +70,9 @@ export const mailboxPrefsSchema = z.object({
   emptyTrashOnLogout: z.boolean().default(false),
 });
 
+export const MAX_DICTIONARY_WORDS = 5000;
+export const MAX_DICTIONARY_WORD_LENGTH = 64;
+
 export const composePrefsSchema = z.object({
   /** Name shown in From; empty means the name from the identity provider. */
   displayName: z.string().trim().max(200).default(''),
@@ -85,6 +88,16 @@ export const composePrefsSchema = z.object({
   undoSendSeconds: z
     .union([z.literal(0), z.literal(5), z.literal(10), z.literal(20), z.literal(30)])
     .default(5),
+  /**
+   * `auto` uses the built-in dictionary matching an English browser, and the
+   * browser's own checker for other languages.
+   */
+  spellcheck: z.enum(['auto', 'en-US', 'en-GB', 'browser', 'off']).default('auto'),
+  /** Personal dictionary: words never marked as misspelled. */
+  dictionary: z
+    .array(z.string().trim().min(1).max(MAX_DICTIONARY_WORD_LENGTH))
+    .max(MAX_DICTIONARY_WORDS)
+    .default([]),
 });
 
 export const notificationPrefsSchema = z.object({

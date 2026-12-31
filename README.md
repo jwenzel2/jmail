@@ -9,6 +9,8 @@ servers — it connects to the ones you already operate.
 - 📬 Roundcube-like 3-pane webmail (IMAP read + SMTP send) over standard protocols.
 - 🧵 **Conversations**: replies are grouped with the messages they answer, including your own from
   Sent. Can be turned off per user.
+- ✍️ **Formatted compose** with fonts, tables, images, find and replace, and a built-in English
+  spell checker with a personal dictionary. Spelling is checked in the browser, never sent out.
 - 🔐 Single sign-on via an external **OIDC provider** (Keycloak recommended) supporting **passkeys +
   OAuth**. The _same_ OAuth token authenticates to Dovecot via **XOAUTH2** — no separate mail password.
 - 🛡️ **Rspamd** integration: "Report spam" / "Not spam" moves mail to Junk / Inbox and submits it

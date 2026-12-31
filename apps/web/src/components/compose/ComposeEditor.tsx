@@ -1,31 +1,29 @@
 import { notifications } from '@mantine/notifications';
 import { getUploadImageExtension, Link, RichTextEditor } from '@mantine/tiptap';
-import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
+import Subscript from '@tiptap/extension-subscript';
+import Superscript from '@tiptap/extension-superscript';
 import TextAlign from '@tiptap/extension-text-align';
-import { Color, TextStyle } from '@tiptap/extension-text-style';
+import { Color, FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { readFileDataUrl } from '../../utils/composeDom';
+import { EditorToolbar } from './EditorToolbar';
+import { Find } from './findExtension';
+import { FindPanel } from './FindPanel';
+import { Indent, MailHighlight, tableExtensions } from './formatExtensions';
+import { SpellMenu } from './spell/SpellMenu';
+import { Spellcheck } from './spell/spellcheckExtension';
+import { useRefreshSpelling, useSpelling } from './spell/useSpelling';
 
 /** Pasted or dropped images larger than this are attached instead of shown inline. */
 export const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
 
 class ImageTooLargeError extends Error {}
 
-const COLORS = [
-  '#000000',
-  '#495057',
-  '#c92a2a',
-  '#d9480f',
-  '#e67700',
-  '#2b8a3e',
-  '#1864ab',
-  '#5f3dc4',
-  '#a61e4d',
-];
+const MONOSPACE = 'Consolas, Menlo, monospace';
 
 export function useComposeEditor({
   content,
@@ -45,6 +43,8 @@ export function useComposeEditor({
   const onAttachRef = useRef(onAttachFiles);
   onAttachRef.current = onAttachFiles;
 
+  const { settings, settingsRef, onUnavailable } = useSpelling();
+
   const takeNonImages = (files: FileList | null | undefined): boolean => {
     const others = Array.from(files ?? []).filter((f) => !f.type.startsWith('image/'));
     if (others.length && onAttachRef.current) {
@@ -54,15 +54,37 @@ export function useComposeEditor({
     return false;
   };
 
-  return useEditor({
+  const editor = useEditor({
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     extensions: [
-      StarterKit.configure({ link: false, codeBlock: false, code: false }),
+      // Inline styles, because recipients don't get our stylesheet.
+      StarterKit.configure({
+        link: false,
+        code: { HTMLAttributes: { style: `font-family: ${MONOSPACE}` } },
+        codeBlock: {
+          HTMLAttributes: {
+            style: `font-family: ${MONOSPACE}; background-color: #f1f3f5; color: #212529; padding: 8px; white-space: pre-wrap`,
+          },
+        },
+        blockquote: {
+          HTMLAttributes: {
+            style: 'margin: 0 0 0 0.8ex; border-left: 2px solid #ced4da; padding-left: 1ex',
+          },
+        },
+      }),
       Link.configure({ openOnClick: false, autolink: true }),
       TextStyle,
       Color,
-      Highlight.configure({ multicolor: false }),
+      FontFamily,
+      FontSize,
+      MailHighlight,
+      Subscript,
+      Superscript,
+      Indent,
+      ...tableExtensions,
+      Find,
+      Spellcheck.configure({ settings: () => settingsRef.current, onUnavailable }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Placeholder.configure({ placeholder: placeholder ?? '' }),
       getUploadImageExtension(
@@ -100,6 +122,9 @@ export function useComposeEditor({
     ],
     content,
     editorProps: {
+      // The browser's checker would underline words twice, so it is on only
+      // when it is the one in use.
+      attributes: () => ({ spellcheck: String(settingsRef.current.engine === 'browser') }),
       // Images are handled by the image extension; other files become attachments.
       handlePaste: (_view, event) => {
         takeNonImages(event.clipboardData?.files);
@@ -111,8 +136,10 @@ export function useComposeEditor({
         return false;
       },
     },
-    onUpdate: ({ editor }) => onChangeRef.current?.(editor.getHTML()),
+    onUpdate: ({ editor: updated }) => onChangeRef.current?.(updated.getHTML()),
   });
+  useRefreshSpelling(editor, settings);
+  return editor;
 }
 
 /** Formatting toolbar + editing area. `compact` trims the toolbar (signature editor). */
@@ -120,64 +147,33 @@ export function ComposeEditor({
   editor,
   compact = false,
   minHeight = 220,
-  grow = false,
 }: {
   editor: Editor | null;
   compact?: boolean;
   minHeight?: number;
-  /** Fill the parent's height and scroll inside. */
-  grow?: boolean;
 }) {
+  const [finding, setFinding] = useState(false);
+  const { engine, learn, ignore } = useSpelling();
+
+  useEffect(() => {
+    if (!editor || compact) return;
+    const open = () => setFinding(true);
+    editor.on('openFind', open);
+    return () => {
+      editor.off('openFind', open);
+    };
+  }, [editor, compact]);
+
   return (
-    <RichTextEditor
-      editor={editor}
-      variant="subtle"
-      style={grow ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : undefined}
-    >
-      <RichTextEditor.Toolbar>
-        <RichTextEditor.ControlsGroup>
-          <RichTextEditor.Bold />
-          <RichTextEditor.Italic />
-          <RichTextEditor.Underline />
-          <RichTextEditor.Strikethrough />
-          <RichTextEditor.ClearFormatting />
-        </RichTextEditor.ControlsGroup>
-        <RichTextEditor.ControlsGroup>
-          <RichTextEditor.ColorPicker colors={COLORS} />
-          <RichTextEditor.Highlight />
-        </RichTextEditor.ControlsGroup>
-        {!compact ? (
-          <RichTextEditor.ControlsGroup>
-            <RichTextEditor.BulletList />
-            <RichTextEditor.OrderedList />
-            <RichTextEditor.Blockquote />
-          </RichTextEditor.ControlsGroup>
-        ) : null}
-        {!compact ? (
-          <RichTextEditor.ControlsGroup>
-            <RichTextEditor.AlignLeft />
-            <RichTextEditor.AlignCenter />
-            <RichTextEditor.AlignRight />
-          </RichTextEditor.ControlsGroup>
-        ) : null}
-        <RichTextEditor.ControlsGroup>
-          <RichTextEditor.Link />
-          <RichTextEditor.Unlink />
-          <RichTextEditor.ImageUpload />
-        </RichTextEditor.ControlsGroup>
-        {!compact ? (
-          <RichTextEditor.ControlsGroup>
-            <RichTextEditor.Undo />
-            <RichTextEditor.Redo />
-          </RichTextEditor.ControlsGroup>
-        ) : null}
-      </RichTextEditor.Toolbar>
-      <RichTextEditor.Content
-        style={{
-          minHeight,
-          ...(grow ? { flex: 1, overflowY: 'auto' } : {}),
-        }}
-      />
+    <RichTextEditor editor={editor} variant="subtle">
+      {editor ? (
+        <EditorToolbar editor={editor} compact={compact} onFind={() => setFinding(true)} />
+      ) : null}
+      {editor && finding ? <FindPanel editor={editor} onClose={() => setFinding(false)} /> : null}
+      <RichTextEditor.Content style={{ minHeight }} />
+      {editor && (engine === 'en-US' || engine === 'en-GB') ? (
+        <SpellMenu editor={editor} language={engine} onLearn={learn} onIgnore={ignore} />
+      ) : null}
     </RichTextEditor>
   );
 }
